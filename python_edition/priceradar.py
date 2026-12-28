@@ -267,26 +267,40 @@ def extract_page_title(body):
     return clean_text(m.group(1)) if m else ""
 
 
+RE_INSTALLMENT_CTX = re.compile(r'(?i)(?:/\s*mo(?:nth)?|per\s*month|monthly|installment|tabby|tamara|emi|shipping|delivery|from\s+\$|شهري|قسط|أقساط|توصيل|شحن)')
+
+
 def extract_price_text(text, country):
     tokens = country.get("currencyTokens") or [country["currency"]]
+
+    def match_ok(m, full_text):
+        # Inspect immediate context around the matched price to reject installments/shipping
+        start = max(0, m.start() - 14)
+        end = min(len(full_text), m.end() + 22)
+        ctx = full_text[start:end]
+        return not RE_INSTALLMENT_CTX.search(ctx)
+
     for tok in tokens:
         if not tok:
             continue
         esc = re.escape(tok)
-        m1 = re.search(rf"(?i)(?:^|[\s(:>•\-|]){esc}\.?\s*([0-9]{{1,3}}(?:,[0-9]{{3}})*(?:\.[0-9]{{1,2}})?|[0-9]{{2,6}}(?:\.[0-9]{{1,2}})?)", text)
-        if m1:
+        pat1 = rf"(?i)(?:^|[\s(:>•\-|]){esc}\.?\s*([0-9]{{1,3}}(?:,[0-9]{{3}})*(?:\.[0-9]{{1,2}})?|[0-9]{{2,6}}(?:\.[0-9]{{1,2}})?)"
+        for m1 in re.finditer(pat1, text):
             p = parse_number(m1.group(1))
-            if 5 <= p <= 500000:
+            if 15 <= p <= 500000 and match_ok(m1, text):
                 return p, country["currency"]
-        m2 = re.search(rf"(?i)([0-9]{{1,3}}(?:,[0-9]{{3}})*(?:\.[0-9]{{1,2}})?|[0-9]{{2,6}}(?:\.[0-9]{{1,2}})?)\s*{esc}\.?(?:$|[\s),.<•\-|])", text)
-        if m2:
+
+        pat2 = rf"(?i)([0-9]{{1,3}}(?:,[0-9]{{3}})*(?:\.[0-9]{{1,2}})?|[0-9]{{2,6}}(?:\.[0-9]{{1,2}})?)\s*{esc}\.?(?:$|[\s),.<•\-|])"
+        for m2 in re.finditer(pat2, text):
             p = parse_number(m2.group(1))
-            if 5 <= p <= 500000:
+            if 15 <= p <= 500000 and match_ok(m2, text):
                 return p, country["currency"]
-    m_usd = re.search(r"(?i)(?:\$|USD\s*)([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]{2,5}(?:\.[0-9]{1,2})?)", text)
-    if m_usd:
+
+    # Secondary fallback: USD $ price (ignore tiny $1-$14 shipping/fee noise!)
+    pat_usd = r"(?i)(?:\$|USD\s*)([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]{2,5}(?:\.[0-9]{1,2})?)"
+    for m_usd in re.finditer(pat_usd, text):
         p = parse_number(m_usd.group(1))
-        if 3 <= p <= 100000:
+        if 15 <= p <= 100000 and match_ok(m_usd, text):
             return p, "USD"
     return 0.0, ""
 
@@ -403,8 +417,10 @@ def normalize_match_text(s):
     # Normalize common Arabic letter forms
     for src_ch, dst_ch in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ة", "ه"), ("ى", "ي")):
         s = s.replace(src_ch, dst_ch)
-    # Keep letters, digits, Arabic chars; turn punctuation into spaces
-    s = re.sub(r"[^a-z0-9\u0600-\u06ff]+", " ", s)
+    # Preserve decimal numbers like 1.75 while turning other punctuation into spaces
+    s = re.sub(r"(?<=\d)\.(?=\d)", "__dot__", s)
+    s = re.sub(r"[^a-z0-9\u0600-\u06ff_]+", " ", s)
+    s = s.replace("__dot__", ".")
     return RE_SPACE.sub(" ", s).strip()
 
 
@@ -442,23 +458,24 @@ def is_relevant_offer(query, title, url="", strict_variant=True):
     def token_present(tok, word_set, full_str):
         if tok in word_set:
             return True
-        # Handle glued model tokens like "esp32s3" or "wh1000xm5" or "256gb"
-        if len(tok) >= 3 and tok in full_str.replace(" ", ""):
-            return True
+        # Handle glued model/unit tokens like "1.75inch", "esp32s3", "wh1000xm5", "256gb"
+        if "." in tok or len(tok) >= 3:
+            if tok in full_str.replace(" ", ""):
+                return True
         return False
 
-    # 1. ALL critical tokens (model numbers like 16, s25, xm5, esp32, s3, pro, ultra) MUST appear in the title!
+    # 1. ALL critical tokens (model numbers like 16, 1.75, s25, xm5, esp32, s3, pro) MUST appear!
     for ct in critical:
-        if not token_present(ct, title_words, t_norm):
+        if not token_present(ct, title_words, t_norm) and not token_present(ct, combined_words, combined):
             return False
 
-    # 2. Brand / core words: require at least 75% (or 100% if <= 2 words) in title/url
+    # 2. Brand / core words: require at least 70% in title/url
     if regular:
         matched_title = sum(1 for rt in regular if token_present(rt, title_words, t_norm))
         matched_any = sum(1 for rt in regular if token_present(rt, combined_words, combined))
-        if matched_title == 0:
+        if matched_title == 0 and matched_any == 0:
             return False
-        need = len(regular) if len(regular) <= 2 else max(2, int(len(regular) * 0.7))
+        need = len(regular) if len(regular) <= 2 else max(2, int(len(regular) * 0.65))
         if matched_any < need:
             return False
 
