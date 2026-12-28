@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>رادار الأسعار — PriceRadar UAE</title>
+  <link rel="stylesheet" href="./assets/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">📡</div>
+        <div>
+          <h1 data-i18n="app_title">رادار الأسعار</h1>
+          <span class="brand-sub" data-i18n="app_sub">بحث عام • بطاقات • تتبع وتحليل الأسعار</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs">
+        <button class="nav-tab active" data-tab="search">
+          <span>🔍</span>
+          <span data-i18n="tab_search">البحث بالبطاقات</span>
+        </button>
+        <button class="nav-tab" data-tab="tracked">
+          <span>🔔</span>
+          <span data-i18n="tab_tracked">التتبع والتحليل</span>
+          <span id="badge-tracked" class="nav-badge">0</span>
+        </button>
+        <button class="nav-tab" data-tab="settings">
+          <span>🌍</span>
+          <span data-i18n="tab_settings">الدول والإعدادات</span>
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <select id="country-select" class="country-select" aria-label="Country"></select>
+        <button id="btn-theme" class="tool-btn" title="تغيير المظهر">☀️</button>
+        <button id="btn-lang" class="tool-btn lang-btn">EN</button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-wrap">
+      <!-- ==================== TAB 1: SEARCH CARDS ==================== -->
+      <section id="tab-search" class="tab-panel active">
+        <div class="search-hero">
+          <form id="search-form" class="search-box">
+            <span class="search-ico">🔎</span>
+            <input
+              id="search-input"
+              type="text"
+              autocomplete="off"
+              placeholder="ابحث عن أي منتج في جميع المتاجر... مثال: iPhone 16 Pro أو Sony WH-1000XM5"
+            />
+            <button type="submit" id="btn-search" class="btn-primary" data-i18n="btn_search">بحث شامل</button>
+          </form>
+
+          <div class="hero-quick-row">
+            <div class="quick-chips">
+              <span class="chip-label" data-i18n="try_label">جرّب:</span>
+              <button type="button" class="quick-chip" data-q="iPhone 16 Pro 256GB">iPhone 16 Pro</button>
+              <button type="button" class="quick-chip" data-q="Samsung Galaxy S25 Ultra">Galaxy S25 Ultra</button>
+              <button type="button" class="quick-chip" data-q="Sony WH-1000XM5">Sony WH-1000XM5</button>
+              <button type="button" class="quick-chip" data-q="PlayStation 5 Slim">PS5 Slim</button>
+              <button type="button" class="quick-chip" data-q="ESP32-S3 AMOLED 1.75">ESP32-S3 AMOLED</button>
+            </div>
+            <div class="hero-tools">
+              <button type="button" id="btn-open-url-modal" class="btn-outline" data-i18n="btn_direct_url">🔗 تتبع رابط مباشر</button>
+              <button type="button" id="btn-load-demo" class="btn-outline accent-outline" data-i18n="btn_demo">✨ معاينة تجريبية</button>
+            </div>
+          </div>
+
+          <div id="recent-row" class="recent-row hidden"></div>
+        </div>
+
+        <!-- Loading Indicator -->
+        <div id="search-loading" class="loading-box hidden">
+          <div class="radar-spinner"></div>
+          <p data-i18n="searching_msg">جاري البحث العام في المتاجر واستخراج وتحليل الأسعار...</p>
+        </div>
+
+        <!-- Warning Banner -->
+        <div id="search-warning" class="alert-banner hidden"></div>
+
+        <!-- Market Analytics Summary Strip -->
+        <div id="analysis-section" class="analysis-section hidden">
+          <div class="kpi-grid">
+            <div class="kpi-card kpi-best">
+              <div class="kpi-label" data-i18n="kpi_lowest">🏆 أفضل سعر</div>
+              <div id="kpi-lowest-val" class="kpi-value">—</div>
+              <div id="kpi-lowest-sub" class="kpi-sub">—</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label" data-i18n="kpi_avg">📊 متوسط السوق</div>
+              <div id="kpi-avg-val" class="kpi-value">—</div>
+              <div id="kpi-avg-sub" class="kpi-sub">—</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label" data-i18n="kpi_high">📈 أعلى سعر</div>
+              <div id="kpi-high-val" class="kpi-value">—</div>
+              <div id="kpi-high-sub" class="kpi-sub">—</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label" data-i18n="kpi_stores">🏪 المتاجر والعروض</div>
+              <div id="kpi-stores-val" class="kpi-value">—</div>
+              <div id="kpi-stores-sub" class="kpi-sub">—</div>
+            </div>
+          </div>
+
+          <div id="verdict-bar" class="verdict-bar">
+            <div class="verdict-left">
+              <span id="verdict-dot" class="verdict-dot">🟢</span>
+              <span id="verdict-text"></span>
+            </div>
+            <div class="verdict-actions">
+              <button id="btn-track-query" class="btn-primary btn-sm" data-i18n="btn_track_product">🔔 تتبّع هذا المنتج</button>
+              <a href="/api/export-csv" class="btn-outline btn-sm" download="priceradar_prices.csv" data-i18n="btn_export">📥 تصدير Excel</a>
+            </div>
+          </div>
+
+          <!-- Filter & Sort Bar -->
+          <div class="filter-bar">
+            <div class="filter-group">
+              <label data-i18n="sort_label">ترتيب:</label>
+              <select id="sort-select" class="input-sm">
+                <option value="price_asc" data-i18n="sort_low">الأرخص أولاً</option>
+                <option value="price_desc" data-i18n="sort_high">الأغلى أولاً</option>
+                <option value="rating" data-i18n="sort_rating">الأعلى تقييماً</option>
+              </select>
+            </div>
+            <div class="filter-group">
+              <input id="filter-min" type="number" class="input-sm num-in" placeholder="أدنى سعر" />
+              <span>–</span>
+              <input id="filter-max" type="number" class="input-sm num-in" placeholder="أعلى سعر" />
+            </div>
+            <label class="toggle-check">
+              <input id="chk-hide-acc" type="checkbox" checked />
+              <span data-i18n="hide_acc">إخفاء الإكسسوارات (ذكاء اصطناعي)</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Price Cards Grid -->
+        <div id="cards-grid" class="cards-grid"></div>
+
+        <!-- Empty Welcome State -->
+        <div id="empty-search" class="empty-state">
+          <div class="empty-ico">🛍️</div>
+          <h3 data-i18n="welcome_title">ابحث عن أي منتج وقارن أسعاره في ثوانٍ</h3>
+          <p data-i18n="welcome_desc">يبحث رادار الأسعار تلقائياً في المتاجر المفتوحة عبر الويب (بدون التقيّد بمواقع محددة)، يعرض النتائج على شكل بطاقات مرتبة، يحلل متوسط السوق، ويتتبّع انخفاض الأسعار لك!</p>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: TRACKED & ANALYTICS ==================== -->
+      <section id="tab-tracked" class="tab-panel">
+        <div class="section-header">
+          <div>
+            <h2 data-i18n="tracked_title">المنتجات المتتبَّعة وتحليل الأسعار</h2>
+            <p class="muted" data-i18n="tracked_sub">يتم فحص الأسعار تلقائياً في الخلفية وإرسال إشعار ويندوز فور الوصول للسعر المستهدف</p>
+          </div>
+          <div class="header-btns">
+            <button id="btn-refresh-all" class="btn-primary btn-sm" data-i18n="btn_refresh_all">↻ تحديث كل الأسعار</button>
+            <button id="btn-add-url-2" class="btn-outline btn-sm" data-i18n="btn_direct_url">🔗 تتبع رابط مباشر</button>
+          </div>
+        </div>
+
+        <div id="tracked-grid" class="tracked-grid"></div>
+
+        <div id="empty-tracked" class="empty-state hidden">
+          <div class="empty-ico">🔔</div>
+          <h3 data-i18n="no_tracked_title">لا توجد منتجات تحت التتبع حالياً</h3>
+          <p data-i18n="no_tracked_desc">ابحث عن أي منتج واضغط "تتبع السعر" أو الصق رابط منتج مباشر لبدء تسجيل تاريخ الأسعار وتحليلها.</p>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: COUNTRIES & SETTINGS ==================== -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="settings-grid">
+          <!-- Countries Manager -->
+          <div class="panel-box">
+            <h2 data-i18n="countries_title">🌍 الدول والعملات (الإمارات افتراضياً + قابل للتوسعة)</h2>
+            <p class="muted" data-i18n="countries_desc">فعّل أي دولة إضافية لتظهر فوراً في قائمة البحث، أو أضف دولة مخصصة بالعملة وسعر الصرف.</p>
+            <div id="countries-list" class="countries-list"></div>
+
+            <form id="add-country-form" class="add-country-form">
+              <h4 data-i18n="add_custom_country">➕ إضافة دولة مخصصة</h4>
+              <div class="form-row">
+                <input id="cc-code" type="text" maxlength="3" placeholder="رمز (مثل GB)" required />
+                <input id="cc-flag" type="text" maxlength="4" placeholder="العلم (🇬🇧)" value="🌍" />
+                <input id="cc-ar" type="text" placeholder="الاسم بالعربي" required />
+                <input id="cc-en" type="text" placeholder="English Name" required />
+                <input id="cc-curr" type="text" maxlength="4" placeholder="العملة (GBP)" required />
+                <input id="cc-sym" type="text" maxlength="5" placeholder="الرمز (£)" required />
+                <input id="cc-rate" type="number" step="0.001" placeholder="سعر الصرف للدولار" value="1" required />
+              </div>
+              <button type="submit" class="btn-primary btn-sm" data-i18n="btn_add_country">إضافة وتفعيل الدولة</button>
+            </form>
+          </div>
+
+          <!-- Tracker & Engine Settings -->
+          <div class="panel-box">
+            <h2 data-i18n="engine_settings_title">⚙️ إعدادات التتبع ومحرك البحث</h2>
+            <form id="settings-form" class="settings-form">
+              <div class="field">
+                <label data-i18n="set_interval">فترة الفحص التلقائي في الخلفية</label>
+                <select id="set-interval" class="input-full">
+                  <option value="30">كل 30 دقيقة</option>
+                  <option value="60">كل ساعة</option>
+                  <option value="360">كل 6 ساعات</option>
+                  <option value="1440">مرة يومياً</option>
+                </select>
+              </div>
+
+              <label class="toggle-check">
+                <input id="set-notify" type="checkbox" checked />
+                <span data-i18n="set_notify">تفعيل إشعارات ويندوز الفورية عند انخفاض السعر</span>
+              </label>
+
+              <div class="field">
+                <label data-i18n="set_serper">مفتاح Serper.dev (اختياري — البرنامج يعمل مجاناً 100% بدونه!)</label>
+                <input id="set-serper" type="password" class="input-full" placeholder="اتركه فارغاً لاستخدام المحرك المجاني الشامل" />
+                <small class="muted" data-i18n="set_serper_hint">يعمل البرنامج الآن بالمحرك المجاني المفتوح. وإذا أضفت مفتاح Serper.dev المجاني مستقبلاً (2,500 بحث مجاني) يفعل وضع Google Shopping الفوري مع الصور والتقييمات.</small>
+              </div>
+
+              <button type="submit" class="btn-primary" data-i18n="btn_save_settings">💾 حفظ الإعدادات</button>
+            </form>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== MODAL: TRACK PRODUCT / TARGET PRICE ==================== -->
+  <div id="modal-track" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 data-i18n="modal_track_title">🔔 إضافة إلى تتبّع الأسعار</h3>
+        <button class="close-btn" data-close="modal-track">✕</button>
+      </div>
+      <form id="track-form" class="modal-form">
+        <div class="field">
+          <label data-i18n="lbl_prod_name">اسم المنتج</label>
+          <input id="trk-title" type="text" class="input-full" required />
+        </div>
+        <div class="field">
+          <label data-i18n="lbl_target_price">السعر المستهدف للتنبيه (اختياري)</label>
+          <input id="trk-target" type="number" step="0.01" class="input-full" placeholder="مثال: 3900" />
+          <small id="trk-cur-hint" class="muted"></small>
+        </div>
+        <button type="submit" class="btn-primary" data-i18n="btn_confirm_track">حفظ وبدء التتبع 🔔</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: DIRECT URL TRACKER ==================== -->
+  <div id="modal-url" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 data-i18n="modal_url_title">🔗 فحص وتتبع رابط منتج مباشر</h3>
+        <button class="close-btn" data-close="modal-url">✕</button>
+      </div>
+      <form id="url-form" class="modal-form">
+        <div class="field">
+          <label data-i18n="lbl_url">رابط صفحة المنتج من أي متجر</label>
+          <input id="url-input" type="url" class="input-full" placeholder="https://..." required />
+        </div>
+        <div id="url-result" class="url-preview hidden"></div>
+        <button type="submit" id="btn-url-check" class="btn-primary" data-i18n="btn_check_url">فحص السعر الآن</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PRICE HISTORY & ANALYTICS CHART ==================== -->
+  <div id="modal-chart" class="modal hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <div>
+          <h3 id="chart-title">تحليل تاريخ السعر</h3>
+          <span id="chart-sub" class="muted"></span>
+        </div>
+        <button class="close-btn" data-close="modal-chart">✕</button>
+      </div>
+
+      <div class="chart-stats-row">
+        <div class="mini-stat"><span data-i18n="cur_price">الحالي</span><strong id="ch-cur">—</strong></div>
+        <div class="mini-stat"><span data-i18n="low_price">الأدنى</span><strong id="ch-low" class="txt-green">—</strong></div>
+        <div class="mini-stat"><span data-i18n="avg_price">المتوسط</span><strong id="ch-avg">—</strong></div>
+        <div class="mini-stat"><span data-i18n="high_price">الأعلى</span><strong id="ch-high" class="txt-red">—</strong></div>
+      </div>
+
+      <div id="svg-chart-wrap" class="svg-chart-wrap"></div>
+
+      <div class="chart-target-edit">
+        <label data-i18n="lbl_target_short">السعر المستهدف للتنبيه:</label>
+        <input id="ch-target-input" type="number" step="0.01" class="input-sm num-in" />
+        <button id="btn-save-target" class="btn-primary btn-sm" data-i18n="btn_update_target">تحديث الهدف</button>
+      </div>
+
+      <div class="history-table-wrap">
+        <table class="history-table">
+          <thead>
+            <tr>
+              <th data-i18n="col_date">التاريخ</th>
+              <th data-i18n="col_price">السعر</th>
+              <th data-i18n="col_avg">المتوسط</th>
+              <th data-i18n="col_store">المتجر</th>
+            </tr>
+          </thead>
+          <tbody id="chart-history-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="./assets/app.js"></script>
+</body>
+</html>
