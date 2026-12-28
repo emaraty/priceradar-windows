@@ -1,0 +1,981 @@
+#!/usr/bin/env python3
+"""
+رادار الأسعار للويندوز — PriceRadar UAE (Python Zero-Dependency Edition)
+Works smoothly under Windows 11 Smart App Control using official Microsoft Store Python.
+100% Python Standard Library — NO pip install required!
+"""
+
+import argparse
+import concurrent.futures
+import csv
+import html
+import io
+import json
+import math
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+import webbrowser
+from datetime import datetime, timezone
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+WEB_DIR = BASE_DIR / "web"
+DATA_FILE = BASE_DIR / "priceradar_data.json"
+
+BLOCKED_DOMAINS = [
+    "youtube.com", "youtu.be", "wikipedia.org", "facebook.com", "instagram.com",
+    "tiktok.com", "twitter.com", "x.com", "reddit.com", "pinterest.com",
+    "linkedin.com", "quora.com", "gsmarena.com", "91mobiles.com", "kimovil.com",
+    "versus.com", "nanoreview.net", "notebookcheck.net", "techradar.com",
+    "tomsguide.com", "theverge.com", "cnet.com", "pcmag.com", "forbes.com",
+    "bing.com", "google.com", "duckduckgo.com", "yahoo.com", "microsoft.com",
+]
+
+ACCESSORY_WORDS = [
+    "case", "cover", "screen protector", "tempered glass", "charger", "cable",
+    "adapter", "strap", "band", "pouch", "sleeve", "sticker", "skin", "stand",
+    "holder", "mount", "silicone", "bumper", "glass film", "lens protector",
+    "كفر", "غطاء", "حافظة", "واقي شاشة", "شاحن", "كيبل", "سلك", "حامل", "سوار", "ستيكر",
+]
+
+KNOWN_STORES = {
+    "amazon.ae": "Amazon.ae",
+    "noon.com": "Noon UAE",
+    "sharafdg.com": "Sharaf DG",
+    "uae.sharafdg.com": "Sharaf DG",
+    "jumbo.ae": "Jumbo Electronics",
+    "uae.microless.com": "Microless UAE",
+    "microless.com": "Microless",
+    "carrefouruae.com": "Carrefour UAE",
+    "virginmegastore.ae": "Virgin Megastore",
+    "emaxme.com": "Emax UAE",
+    "luluhypermarket.com": "LuLu Hypermarket",
+    "geekay.com": "Geekay Games",
+    "gear-up.me": "Gear-Up.me",
+    "aliexpress.com": "AliExpress",
+    "ubuy.ae": "Ubuy UAE",
+    "desertcart.ae": "Desertcart UAE",
+    "extra.com": "eXtra",
+    "jarir.com": "Jarir Bookstore",
+}
+
+RE_JSONLD = re.compile(r'(?is)<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>')
+RE_TITLE = re.compile(r'(?is)<title[^>]*>(.*?)</title>')
+RE_META = re.compile(r'(?is)<meta\s+[^>]*>')
+RE_ATTR = re.compile(r'(?i)([a-zA-Z0-9:_-]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')')
+RE_MICRO_PRICE = re.compile(r'(?i)itemprop=["\']price["\'][^>]*content=["\']([0-9][0-9,\.]*)["\']')
+RE_MICRO_CURR = re.compile(r'(?i)itemprop=["\']priceCurrency["\'][^>]*content=["\']([A-Z]{3})["\']')
+RE_NUMBER = re.compile(r'[0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?')
+RE_TAGS = re.compile(r'(?s)<[^>]+>')
+RE_SPACE = re.compile(r'\s+')
+RE_DDG = re.compile(r'(?is)<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>(.*?)</a>.*?<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>')
+RE_BING = re.compile(r'(?is)<li[^>]+class="[^"]*b_algo[^"]*"[^>]*>.*?<h2[^>]*><a[^>]+href="(https?://[^"]+)"[^>]*>(.*?)</a></h2>(.*?)</li>')
+RE_YAHOO = re.compile(r'(?is)<h3[^>]+class="[^"]*title[^"]*"[^>]*>.*?<a[^>]+href="(https?://[^"]+)"[^>]*>(.*?)</a>.*?</h3>(.*?)</(?:div|li)>')
+
+
+def default_countries():
+    return [
+        {"code": "AE", "nameAr": "الإمارات", "nameEn": "United Arab Emirates", "flag": "🇦🇪", "currency": "AED", "currencySymbol": "د.إ", "usdToLocal": 3.6725, "enabled": True, "querySuffixEn": "price UAE AED", "querySuffixAr": "سعر الامارات درهم", "marketLocale": "en-AE", "currencyTokens": ["AED", "DHS", "DH", "د.إ", "درهم"]},
+        {"code": "SA", "nameAr": "السعودية", "nameEn": "Saudi Arabia", "flag": "🇸🇦", "currency": "SAR", "currencySymbol": "ر.س", "usdToLocal": 3.75, "enabled": False, "querySuffixEn": "price Saudi Arabia SAR", "querySuffixAr": "سعر السعودية ريال", "marketLocale": "en-SA", "currencyTokens": ["SAR", "SR", "ر.س", "ريال"]},
+        {"code": "KW", "nameAr": "الكويت", "nameEn": "Kuwait", "flag": "🇰🇼", "currency": "KWD", "currencySymbol": "د.ك", "usdToLocal": 0.307, "enabled": False, "querySuffixEn": "price Kuwait KWD", "querySuffixAr": "سعر الكويت دينار", "marketLocale": "en-KW", "currencyTokens": ["KWD", "KD", "د.ك"]},
+        {"code": "QA", "nameAr": "قطر", "nameEn": "Qatar", "flag": "🇶🇦", "currency": "QAR", "currencySymbol": "ر.ق", "usdToLocal": 3.64, "enabled": False, "querySuffixEn": "price Qatar QAR", "querySuffixAr": "سعر قطر ريال", "marketLocale": "en-QA", "currencyTokens": ["QAR", "QR", "ر.ق"]},
+        {"code": "BH", "nameAr": "البحرين", "nameEn": "Bahrain", "flag": "🇧🇭", "currency": "BHD", "currencySymbol": "د.ب", "usdToLocal": 0.376, "enabled": False, "querySuffixEn": "price Bahrain BHD", "querySuffixAr": "سعر البحرين دينار", "marketLocale": "en-BH", "currencyTokens": ["BHD", "BD", "د.ب"]},
+        {"code": "OM", "nameAr": "عُمان", "nameEn": "Oman", "flag": "🇴🇲", "currency": "OMR", "currencySymbol": "ر.ع", "usdToLocal": 0.385, "enabled": False, "querySuffixEn": "price Oman OMR", "querySuffixAr": "سعر عمان ريال", "marketLocale": "en-OM", "currencyTokens": ["OMR", "RO", "ر.ع"]},
+        {"code": "EG", "nameAr": "مصر", "nameEn": "Egypt", "flag": "🇪🇬", "currency": "EGP", "currencySymbol": "ج.م", "usdToLocal": 49.5, "enabled": False, "querySuffixEn": "price Egypt EGP", "querySuffixAr": "سعر مصر جنيه", "marketLocale": "en-EG", "currencyTokens": ["EGP", "LE", "ج.م", "جنيه"]},
+        {"code": "US", "nameAr": "أمريكا (عالمي)", "nameEn": "United States (Global)", "flag": "🇺🇸", "currency": "USD", "currencySymbol": "$", "usdToLocal": 1.0, "enabled": False, "querySuffixEn": "price buy USD", "querySuffixAr": "price buy USD", "marketLocale": "en-US", "currencyTokens": ["USD", "$"]},
+    ]
+
+
+def now_iso():
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def clean_text(s):
+    s = RE_TAGS.sub(" ", s or "")
+    s = html.unescape(s)
+    return RE_SPACE.sub(" ", s).strip()
+
+
+def extract_domain(raw_url):
+    try:
+        h = (urllib.parse.urlparse(raw_url).hostname or "").lower()
+        for prefix in ("www.", "m."):
+            if h.startswith(prefix):
+                h = h[len(prefix):]
+        return h
+    except Exception:
+        return ""
+
+
+def is_blocked(dom):
+    return any(dom == b or dom.endswith("." + b) for b in BLOCKED_DOMAINS)
+
+
+def friendly_store(dom):
+    if dom in KNOWN_STORES:
+        return KNOWN_STORES[dom]
+    part = dom.split(".")[0] if dom else "Store"
+    return part[:1].upper() + part[1:]
+
+
+def parse_number(s):
+    m = RE_NUMBER.search(str(s or ""))
+    if not m:
+        return 0.0
+    try:
+        return float(m.group(0).replace(",", ""))
+    except Exception:
+        return 0.0
+
+
+def parse_float_any(v):
+    if isinstance(v, (int, float)):
+        return float(v)
+    return parse_number(v)
+
+
+def contains_arabic(s):
+    return any("\u0600" <= ch <= "\u06ff" for ch in (s or ""))
+
+
+def fetch_html(url, timeout=7, max_bytes=450_000):
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-AE,en-US;q=0.9,ar-AE;q=0.8",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read(max_bytes)
+        return data.decode("utf-8", errors="ignore")
+
+
+def parse_meta_map(body):
+    out = {}
+    for tag in RE_META.findall(body)[:250]:
+        k, v = "", ""
+        for a, v1, v2 in RE_ATTR.findall(tag):
+            al = a.lower()
+            val = html.unescape((v1 or v2 or "").strip())
+            if al in ("property", "name"):
+                k = val.lower()
+            elif al == "content":
+                v = val
+        if k and v and k not in out:
+            out[k] = v
+    return out
+
+
+def extract_og_image(body):
+    metas = parse_meta_map(body)
+    for k in ("og:image", "twitter:image", "og:image:secure_url"):
+        val = metas.get(k, "")
+        if val.startswith("http"):
+            return val
+    return ""
+
+
+def extract_page_title(body):
+    m = RE_TITLE.search(body)
+    return clean_text(m.group(1)) if m else ""
+
+
+def extract_price_text(text, country):
+    for tok in country.get("currencyTokens", [country["currency"]]):
+        if not tok:
+            continue
+        esc = re.escape(tok)
+        m1 = re.search(rf"(?i)(?:^|[\s(:>]){esc}\s*([0-9]{{1,3}}(?:,[0-9]{{3}})*(?:\.[0-9]{{1,2}})?|[0-9]{{2,6}}(?:\.[0-9]{{1,2}})?)", text)
+        if m1:
+            p = parse_number(m1.group(1))
+            if 5 <= p <= 500000:
+                return p, country["currency"]
+        m2 = re.search(rf"(?i)([0-9]{{1,3}}(?:,[0-9]{{3}})*(?:\.[0-9]{{1,2}})?|[0-9]{{2,6}}(?:\.[0-9]{{1,2}})?)\s*{esc}(?:$|[\s),.<])", text)
+        if m2:
+            p = parse_number(m2.group(1))
+            if 5 <= p <= 500000:
+                return p, country["currency"]
+    m_usd = re.search(r"(?i)(?:\$|USD\s*)([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]{2,5}(?:\.[0-9]{1,2})?)", text)
+    if m_usd:
+        p = parse_number(m_usd.group(1))
+        if 3 <= p <= 100000:
+            return p, "USD"
+    return 0.0, ""
+
+
+def build_offer(title, raw_price, raw_curr, dom, store_name, link, img, rating, source, country):
+    curr = (raw_curr or country["currency"]).strip().upper()
+    price = float(raw_price)
+    orig_price, orig_curr = 0.0, ""
+    if curr == "USD" and country["currency"] != "USD" and country.get("usdToLocal", 1) > 0:
+        orig_price = price
+        orig_curr = "USD"
+        price = round(price * country["usdToLocal"], 2)
+        curr = country["currency"]
+    title = (title or store_name).strip()
+    if len(title) > 130:
+        title = title[:127] + "..."
+    return {
+        "id": f"{dom}-{int(price * 100)}",
+        "title": title,
+        "price": round(price, 2),
+        "currency": curr,
+        "originalPrice": orig_price,
+        "originalCurrency": orig_curr,
+        "store": store_name,
+        "domain": dom,
+        "url": link,
+        "image": img or "",
+        "rating": rating or 0,
+        "source": source,
+        "isAccessory": False,
+        "isBestPrice": False,
+        "diffVsAvgPct": 0.0,
+        "fetchedAt": now_iso(),
+    }
+
+
+def _extract_json_offer_price(offers):
+    if isinstance(offers, dict):
+        curr = str(offers.get("priceCurrency") or "")
+        for k in ("price", "lowPrice"):
+            p = parse_float_any(offers.get(k))
+            if p > 0:
+                return p, curr
+        if "offers" in offers:
+            return _extract_json_offer_price(offers["offers"])
+    elif isinstance(offers, list):
+        best_p, best_c = 0.0, ""
+        for item in offers:
+            p, c = _extract_json_offer_price(item)
+            if p > 0 and (best_p == 0 or p < best_p):
+                best_p, best_c = p, c
+        return best_p, best_c
+    return 0.0, ""
+
+
+def _extract_json_img(img):
+    if isinstance(img, str) and img.startswith("http"):
+        return img
+    if isinstance(img, list):
+        for it in img:
+            r = _extract_json_img(it)
+            if r:
+                return r
+    if isinstance(img, dict):
+        u = str(img.get("url") or "")
+        if u.startswith("http"):
+            return u
+    return ""
+
+
+def _walk_jsonld(node, cand, dom, store_name, country):
+    if isinstance(node, list):
+        for it in node:
+            res = _walk_jsonld(it, cand, dom, store_name, country)
+            if res:
+                return res
+    elif isinstance(node, dict):
+        if "@graph" in node:
+            res = _walk_jsonld(node["@graph"], cand, dom, store_name, country)
+            if res:
+                return res
+        typ = str(node.get("@type") or "").lower()
+        if "product" in typ or "offers" in node:
+            p, c = _extract_json_offer_price(node.get("offers"))
+            if p > 0:
+                name = html.unescape(str(node.get("name") or cand.get("title") or ""))
+                img = _extract_json_img(node.get("image"))
+                rating = 0.0
+                ar = node.get("aggregateRating")
+                if isinstance(ar, dict):
+                    rv = parse_float_any(ar.get("ratingValue"))
+                    if 0 < rv <= 5:
+                        rating = round(rv, 1)
+                return build_offer(name, p, c, dom, store_name, cand["url"], img, rating, "json_ld", country)
+    return None
+
+
+def inspect_candidate(cand, country):
+    url = cand["url"]
+    dom = extract_domain(url)
+    store_name = friendly_store(dom)
+    try:
+        body = fetch_html(url, timeout=6)
+    except Exception:
+        body = ""
+
+    if len(body) > 200:
+        for raw_json in RE_JSONLD.findall(body)[:12]:
+            try:
+                parsed = json.loads(raw_json.strip())
+                offer = _walk_jsonld(parsed, cand, dom, store_name, country)
+                if offer:
+                    if not offer["image"]:
+                        offer["image"] = extract_og_image(body)
+                    return offer
+            except Exception:
+                continue
+
+        metas = parse_meta_map(body)
+        for mk in ("product:price:amount", "og:price:amount", "twitter:data1"):
+            if mk in metas:
+                p = parse_number(metas[mk])
+                if p > 0:
+                    curr = metas.get("product:price:currency") or metas.get("og:price:currency") or ""
+                    title = metas.get("og:title") or cand.get("title") or extract_page_title(body)
+                    return build_offer(title, p, curr, dom, store_name, url, metas.get("og:image", ""), 0, "opengraph", country)
+
+        mp = RE_MICRO_PRICE.search(body)
+        if mp:
+            p = parse_number(mp.group(1))
+            if p > 0:
+                mc = RE_MICRO_CURR.search(body)
+                curr = mc.group(1) if mc else ""
+                title = extract_page_title(body) or cand.get("title", "")
+                return build_offer(title, p, curr, dom, store_name, url, extract_og_image(body), 0, "microdata", country)
+
+        p, c = extract_price_text(clean_text(body), country)
+        if p > 0:
+            title = extract_page_title(body) or cand.get("title", "")
+            return build_offer(title, p, c, dom, store_name, url, extract_og_image(body), 0, "page_text", country)
+
+    snippet = f"{cand.get('title', '')} {cand.get('snippet', '')}".strip()
+    if snippet:
+        p, c = extract_price_text(snippet, country)
+        if p > 0:
+            return build_offer(cand.get("title", store_name), p, c, dom, store_name, url, "", 0, "search_snippet", country)
+    return None
+
+
+def _query_bing(q, country):
+    u = f"https://www.bing.com/search?q={urllib.parse.quote_plus(q)}&setlang=en&cc={country['code']}&count=15"
+    try:
+        body = fetch_html(u, timeout=7, max_bytes=350_000)
+        return [{"url": html.unescape(m[0]), "title": clean_text(m[1]), "snippet": clean_text(m[2])} for m in RE_BING.findall(body)[:15]]
+    except Exception:
+        return []
+
+
+def _query_ddg(q):
+    u = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote_plus(q)}"
+    try:
+        body = fetch_html(u, timeout=7, max_bytes=300_000)
+        out = []
+        for href, title, snip in RE_DDG.findall(body)[:15]:
+            raw = html.unescape(href)
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(raw).query)
+            if "uddg" in qs and qs["uddg"]:
+                raw = qs["uddg"][0]
+            out.append({"url": raw, "title": clean_text(title), "snippet": clean_text(snip)})
+        return out
+    except Exception:
+        return []
+
+
+def _query_yahoo(q):
+    u = f"https://search.yahoo.com/search?p={urllib.parse.quote_plus(q)}"
+    try:
+        body = fetch_html(u, timeout=7, max_bytes=300_000)
+        out = []
+        for href, title, snip in RE_YAHOO.findall(body)[:12]:
+            raw = html.unescape(href)
+            if "/RU=" in raw:
+                part = raw.split("/RU=", 1)[1].split("/RK=", 1)[0]
+                dec = urllib.parse.unquote(part)
+                if dec.startswith("http"):
+                    raw = dec
+            out.append({"url": raw, "title": clean_text(title), "snippet": clean_text(snip)})
+        return out
+    except Exception:
+        return []
+
+
+def _search_serper(query, country, api_key):
+    payload = json.dumps({"q": query, "gl": country["code"].lower(), "hl": "en", "num": 24}).encode("utf-8")
+    req = urllib.request.Request(
+        "https://google.serper.dev/shopping",
+        data=payload,
+        headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    offers = []
+    for it in data.get("shopping", []):
+        p, c = extract_price_text(it.get("price", ""), country)
+        if p <= 0:
+            p = parse_number(it.get("price", ""))
+            c = country["currency"]
+        if p <= 0:
+            continue
+        link = it.get("link", "")
+        dom = extract_domain(link)
+        store = it.get("source") or friendly_store(dom)
+        offers.append(build_offer(it.get("title", ""), p, c, dom, store, link, it.get("imageUrl", ""), it.get("rating", 0), "serper_shopping", country))
+    return offers
+
+
+def analyze_offers(query, offers):
+    an = {
+        "offerCount": len(offers), "coreOfferCount": 0, "accessoryCount": 0,
+        "lowestPrice": 0.0, "highestPrice": 0.0, "averagePrice": 0.0,
+        "medianPrice": 0.0, "potentialSaving": 0.0, "spreadPct": 0.0,
+        "buySignal": "unknown", "signalReasonAr": "", "signalReasonEn": "",
+        "bestStore": "", "bestUrl": "",
+    }
+    if not offers:
+        return an
+
+    ql = query.lower()
+    wants_acc = any(w in ql for w in ACCESSORY_WORDS)
+    offers.sort(key=lambda x: x["price"])
+    prices = [o["price"] for o in offers]
+    upper = prices[len(prices) // 3:] if len(prices) >= 4 else prices
+    upper_med = upper[len(upper) // 2]
+
+    core_prices = []
+    for o in offers:
+        tl = o["title"].lower()
+        is_acc = False
+        if not wants_acc:
+            if any(w in tl for w in ACCESSORY_WORDS):
+                is_acc = True
+            elif len(offers) >= 4 and o["price"] < upper_med * 0.28:
+                is_acc = True
+        o["isAccessory"] = is_acc
+        if not is_acc:
+            core_prices.append(o["price"])
+
+    if not core_prices:
+        for o in offers:
+            o["isAccessory"] = False
+            core_prices.append(o["price"])
+
+    core_prices.sort()
+    avg = sum(core_prices) / len(core_prices)
+    med = core_prices[len(core_prices) // 2]
+    low, high = core_prices[0], core_prices[-1]
+
+    an["coreOfferCount"] = len(core_prices)
+    an["accessoryCount"] = len(offers) - len(core_prices)
+    an["lowestPrice"] = round(low, 2)
+    an["highestPrice"] = round(high, 2)
+    an["averagePrice"] = round(avg, 2)
+    an["medianPrice"] = round(med, 2)
+    an["potentialSaving"] = round(avg - low, 2)
+    an["spreadPct"] = round(((high - low) / low) * 100, 1) if low > 0 else 0.0
+
+    best_done = False
+    for o in offers:
+        o["diffVsAvgPct"] = round(((o["price"] - avg) / avg) * 100, 1) if avg > 0 else 0.0
+        if not o["isAccessory"] and not best_done:
+            o["isBestPrice"] = True
+            best_done = True
+            an["bestStore"] = o["store"]
+            an["bestUrl"] = o["url"]
+        else:
+            o["isBestPrice"] = False
+
+    saving_pct = ((avg - low) / avg) * 100 if avg > 0 else 0.0
+    if saving_pct >= 10:
+        an["buySignal"] = "great"
+        an["signalReasonAr"] = f"فرصة شراء ممتازة! أرخص متجر ({an['bestStore']}) أقل من متوسط السوق بـ {saving_pct:.1f}%"
+        an["signalReasonEn"] = f"Great deal! Best store ({an['bestStore']}) is {saving_pct:.1f}% below market average"
+    elif saving_pct >= 3:
+        an["buySignal"] = "fair"
+        an["signalReasonAr"] = f"سعر عادل ومناسب — يمكنك الشراء من {an['bestStore']} أو تتبّع السعر لانتظار عرض أقوى"
+        an["signalReasonEn"] = f"Fair market price — buy from {an['bestStore']} or track for a deeper drop"
+    else:
+        an["buySignal"] = "high"
+        an["signalReasonAr"] = "الأسعار متقاربة ومرتفعة نسبياً — يُنصح بتتبّع المنتج وانتظار انخفاض السعر"
+        an["signalReasonEn"] = "Prices are tightly clustered — track this product to catch the next discount"
+    return an
+
+
+def search_open_web(query, country, serper_key=""):
+    t0 = time.time()
+    query = (query or "").strip()
+    res = {
+        "query": query, "country": country, "mode": "free_open_web",
+        "offers": [], "analysis": analyze_offers(query, []),
+        "durationMs": 0, "searchedAt": now_iso(),
+    }
+    if not query:
+        res["warning"] = "يرجى كتابة اسم منتج للبحث"
+        return res
+
+    if serper_key:
+        try:
+            offers = _search_serper(query, country, serper_key)
+            if offers:
+                res["mode"] = "serper_shopping"
+                res["offers"] = offers
+                res["analysis"] = analyze_offers(query, offers)
+                res["durationMs"] = int((time.time() - t0) * 1000)
+                return res
+        except Exception:
+            pass
+
+    queries = [f"{query} {country['querySuffixEn']}", f"{query} buy online {country['nameEn']}"]
+    if contains_arabic(query) and country.get("querySuffixAr"):
+        queries.append(f"{query} {country['querySuffixAr']}")
+
+    raw_cands = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=9) as ex:
+        futs = []
+        for q in queries:
+            futs.append(ex.submit(_query_bing, q, country))
+            futs.append(ex.submit(_query_ddg, q))
+            futs.append(ex.submit(_query_yahoo, q))
+        for f in concurrent.futures.as_completed(futs, timeout=14):
+            try:
+                raw_cands.extend(f.result())
+            except Exception:
+                pass
+
+    seen_url, dom_count, cands = set(), {}, []
+    for c in raw_cands:
+        u = (c.get("url") or "").split("#")[0].strip()
+        if not u.startswith(("http://", "https://")) or u in seen_url:
+            continue
+        dom = extract_domain(u)
+        if not dom or is_blocked(dom) or dom_count.get(dom, 0) >= 2:
+            continue
+        seen_url.add(u)
+        dom_count[dom] = dom_count.get(dom, 0) + 1
+        c["url"] = u
+        cands.append(c)
+        if len(cands) >= 18:
+            break
+
+    offers, seen_key = [], set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        futs = [ex.submit(inspect_candidate, c, country) for c in cands]
+        for f in concurrent.futures.as_completed(futs, timeout=14):
+            try:
+                o = f.result()
+                if o and o["price"] > 0:
+                    key = f"{o['domain']}|{round(o['price'])}"
+                    if key not in seen_key:
+                        seen_key.add(key)
+                        offers.append(o)
+            except Exception:
+                pass
+
+    if not offers:
+        res["warning"] = "لم يتم العثور على أسعار مباشرة حالياً — تأكد من اتصال الإنترنت أو جرّب البحث بالاسم الإنجليزي أو الصق رابط المنتج مباشرة."
+    res["offers"] = offers
+    res["analysis"] = analyze_offers(query, offers)
+    res["durationMs"] = int((time.time() - t0) * 1000)
+    return res
+
+
+class LocalStore:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.lock = threading.RLock()
+        self.db = {
+            "settings": {
+                "defaultCountry": "AE", "lang": "ar", "theme": "dark",
+                "checkIntervalMinutes": 60, "notificationsEnabled": True,
+                "serperApiKey": "", "countries": default_countries(),
+            },
+            "tracked": [],
+            "recent": [],
+        }
+        self._load()
+
+    def _load(self):
+        if self.path.exists():
+            try:
+                loaded = json.loads(self.path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    self.db.update(loaded)
+                    if not self.db["settings"].get("countries"):
+                        self.db["settings"]["countries"] = default_countries()
+            except Exception:
+                pass
+
+    def _save(self):
+        tmp = self.path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(self.db, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def snapshot(self):
+        with self.lock:
+            return json.loads(json.dumps(self.db))
+
+    def get_country(self, code):
+        with self.lock:
+            code = (code or "AE").upper()
+            for c in self.db["settings"]["countries"]:
+                if c["code"].upper() == code:
+                    return dict(c)
+            return dict(self.db["settings"]["countries"][0])
+
+    def update_settings(self, nxt):
+        with self.lock:
+            s = self.db["settings"]
+            for k in ("defaultCountry", "lang", "theme", "checkIntervalMinutes", "notificationsEnabled", "serperApiKey"):
+                if k in nxt:
+                    s[k] = nxt[k]
+            if nxt.get("countries"):
+                s["countries"] = nxt["countries"]
+            self._save()
+            return dict(s)
+
+    def add_or_toggle_country(self, c):
+        with self.lock:
+            c["code"] = (c.get("code") or "").upper().strip()
+            c["currency"] = (c.get("currency") or "").upper().strip()
+            if not c.get("currencyTokens"):
+                c["currencyTokens"] = [c["currency"], c.get("currencySymbol", "")]
+            cs = self.db["settings"]["countries"]
+            for ex in cs:
+                if ex["code"] == c["code"]:
+                    ex["enabled"] = bool(c.get("enabled", True))
+                    self._save()
+                    return list(cs)
+            if c["code"]:
+                c["enabled"] = True
+                cs.append(c)
+                self._save()
+            return list(cs)
+
+    def record_recent(self, rec):
+        with self.lock:
+            out = [rec]
+            for old in self.db["recent"]:
+                if old["query"].lower() == rec["query"].lower() and old["countryCode"] == rec["countryCode"]:
+                    continue
+                out.append(old)
+                if len(out) >= 12:
+                    break
+            self.db["recent"] = out
+            self._save()
+
+    @staticmethod
+    def _recompute(p):
+        hist = p.get("history") or []
+        if not hist:
+            return
+        vals = [h["price"] for h in hist]
+        low, high, avg = min(vals), max(vals), sum(vals) / len(vals)
+        cur, first = vals[-1], vals[0]
+        p["currentPrice"] = round(cur, 2)
+        p["lowestPrice"] = round(low, 2)
+        p["highestPrice"] = round(high, 2)
+        p["averagePrice"] = round(avg, 2)
+        p["changePct"] = round(((cur - first) / first) * 100, 1) if first > 0 else 0.0
+        tp = float(p.get("targetPrice") or 0)
+        p["alertTriggered"] = tp > 0 and cur <= tp
+        if cur <= low * 1.03 or (avg > 0 and cur <= avg * 0.93):
+            p["buySignal"] = "great"
+        elif avg > 0 and cur <= avg * 1.03:
+            p["buySignal"] = "fair"
+        else:
+            p["buySignal"] = "high"
+
+    def add_tracked(self, item):
+        with self.lock:
+            now = now_iso()
+            item.setdefault("id", f"trk-{int(time.time() * 1000)}")
+            item.setdefault("createdAt", now)
+            item["lastCheckedAt"] = now
+            if not item.get("history") and (item.get("currentPrice") or 0) > 0:
+                item["history"] = [{
+                    "timestamp": now,
+                    "price": round(float(item["currentPrice"]), 2),
+                    "avgPrice": round(float(item.get("averagePrice") or item["currentPrice"]), 2),
+                    "store": item.get("bestStore", ""),
+                    "url": item.get("bestUrl", ""),
+                }]
+            self._recompute(item)
+            self.db["tracked"].insert(0, item)
+            self._save()
+            return item
+
+    def update_target(self, tid, target_price):
+        with self.lock:
+            for p in self.db["tracked"]:
+                if p["id"] == tid:
+                    p["targetPrice"] = round(float(target_price or 0), 2)
+                    self._recompute(p)
+                    self._save()
+                    return p
+            return None
+
+    def delete_tracked(self, tid):
+        with self.lock:
+            self.db["tracked"] = [p for p in self.db["tracked"] if p["id"] != tid]
+            self._save()
+
+    def record_point(self, tid, price, avg_price, store_name, best_url, img):
+        with self.lock:
+            for p in self.db["tracked"]:
+                if p["id"] == tid:
+                    now = now_iso()
+                    p["lastCheckedAt"] = now
+                    if price > 0:
+                        p["bestStore"] = store_name or p.get("bestStore", "")
+                        p["bestUrl"] = best_url or p.get("bestUrl", "")
+                        if img and not p.get("image"):
+                            p["image"] = img
+                        p.setdefault("history", []).append({
+                            "timestamp": now,
+                            "price": round(price, 2),
+                            "avgPrice": round(avg_price or price, 2),
+                            "store": p["bestStore"],
+                            "url": p["bestUrl"],
+                        })
+                        p["history"] = p["history"][-120:]
+                    self._recompute(p)
+                    self._save()
+                    return p
+            return None
+
+    def seed_demo(self):
+        with self.lock:
+            now = datetime.now(timezone.utc).astimezone()
+            def mk_hist(vals, st, u):
+                pts = []
+                for idx, v in enumerate(vals):
+                    ts = (now.timestamp() - (len(vals) - 1 - idx) * 86400)
+                    iso = datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
+                    pts.append({"timestamp": iso, "price": v, "avgPrice": round(v * 1.08, 2), "store": st, "url": u})
+                return pts
+
+            demos = [
+                {"id": "demo-iphone16pro", "title": "Apple iPhone 16 Pro 256GB (UAE Version)", "query": "iPhone 16 Pro 256GB", "trackMode": "search", "countryCode": "AE", "currency": "AED", "bestStore": "Noon UAE", "bestUrl": "https://www.noon.com/uae-en/", "targetPrice": 4200, "currentPrice": 4149, "createdAt": now_iso(), "lastCheckedAt": now_iso(), "history": mk_hist([4599, 4549, 4490, 4399, 4320, 4249, 4199, 4149], "Noon UAE", "https://www.noon.com/uae-en/")},
+                {"id": "demo-esp32amoled", "title": 'Waveshare ESP32-S3 1.75" AMOLED Aluminum Case', "query": "ESP32-S3 Touch AMOLED 1.75", "trackMode": "search", "countryCode": "AE", "currency": "AED", "bestStore": "Amazon.ae", "bestUrl": "https://www.amazon.ae/", "targetPrice": 155, "currentPrice": 168, "createdAt": now_iso(), "lastCheckedAt": now_iso(), "history": mk_hist([189, 185, 179, 182, 174, 170, 168], "Amazon.ae", "https://www.amazon.ae/")},
+                {"id": "demo-sonywh", "title": "Sony WH-1000XM5 Wireless Noise Cancelling Headphones", "query": "Sony WH-1000XM5", "trackMode": "search", "countryCode": "AE", "currency": "AED", "bestStore": "Sharaf DG", "bestUrl": "https://uae.sharafdg.com/", "targetPrice": 1050, "currentPrice": 1249, "createdAt": now_iso(), "lastCheckedAt": now_iso(), "history": mk_hist([1149, 1179, 1199, 1210, 1229, 1249], "Sharaf DG", "https://uae.sharafdg.com/")},
+            ]
+            existing_ids = {t["id"] for t in self.db["tracked"]}
+            for d in demos:
+                self._recompute(d)
+                if d["id"] not in existing_ids:
+                    self.db["tracked"].append(d)
+            self._save()
+            return list(self.db["tracked"])
+
+
+def launch_desktop_window(app_url):
+    if sys.platform == "win32":
+        for exe in (
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        ):
+            if os.path.exists(exe):
+                try:
+                    subprocess.Popen([exe, f"--app={app_url}", "--window-size=1280,840"])
+                    return
+                except Exception:
+                    pass
+    webbrowser.open(app_url)
+
+
+def run_server(port=0, open_browser=True):
+    store = LocalStore(DATA_FILE)
+    last_offers_lock = threading.Lock()
+    last_offers = []
+
+    def refresh_one(tid):
+        snap = store.snapshot()
+        item = next((t for t in snap["tracked"] if t["id"] == tid), None)
+        if not item:
+            return None, "not found"
+        country = store.get_country(item.get("countryCode", "AE"))
+        if item.get("trackMode") == "url" and item.get("directUrl"):
+            o = inspect_candidate({"url": item["directUrl"], "title": item["title"]}, country)
+            if not o:
+                return item, "لم نتمكن من تحديث السعر من هذا الرابط حالياً"
+            updated = store.record_point(tid, o["price"], o["price"], o["store"], o["url"], o["image"])
+            return updated, None
+        res = search_open_web(item["query"], country, snap["settings"].get("serperApiKey", ""))
+        if not res["offers"] or res["analysis"]["lowestPrice"] <= 0:
+            return item, "لم يتم العثور على تحديث سعر حالياً"
+        best_img = next((o["image"] for o in res["offers"] if o.get("isBestPrice") and o.get("image")), "")
+        updated = store.record_point(
+            tid,
+            res["analysis"]["lowestPrice"],
+            res["analysis"]["averagePrice"],
+            res["analysis"]["bestStore"],
+            res["analysis"]["bestUrl"],
+            best_img,
+        )
+        return updated, None
+
+    # Background auto-check daemon thread
+    def bg_loop():
+        while True:
+            mins = max(5, int(store.snapshot()["settings"].get("checkIntervalMinutes") or 60))
+            time.sleep(mins * 60)
+            for it in store.snapshot()["tracked"]:
+                try:
+                    refresh_one(it["id"])
+                except Exception:
+                    pass
+
+    threading.Thread(target=bg_loop, daemon=True).start()
+
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(WEB_DIR), **kwargs)
+
+        def log_message(self, fmt, *args):
+            pass
+
+        def _send_json(self, payload, status=200):
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _read_json(self):
+            ln = int(self.headers.get("Content-Length") or 0)
+            if ln <= 0:
+                return {}
+            return json.loads(self.rfile.read(ln).decode("utf-8"))
+
+        def do_GET(self):
+            nonlocal last_offers
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == "/api/state":
+                return self._send_json(store.snapshot())
+            if parsed.path == "/api/tracked":
+                return self._send_json({"tracked": store.snapshot()["tracked"]})
+            if parsed.path == "/api/search":
+                qs = urllib.parse.parse_qs(parsed.query)
+                q = (qs.get("q") or [""])[0]
+                cc = (qs.get("country") or [store.snapshot()["settings"]["defaultCountry"]])[0]
+                country = store.get_country(cc)
+                res = search_open_web(q, country, store.snapshot()["settings"].get("serperApiKey", ""))
+                with last_offers_lock:
+                    last_offers = res["offers"]
+                if res["offers"]:
+                    store.record_recent({
+                        "query": q, "countryCode": country["code"],
+                        "lowestPrice": res["analysis"]["lowestPrice"],
+                        "currency": country["currency"],
+                        "offerCount": len(res["offers"]),
+                        "searchedAt": res["searchedAt"],
+                    })
+                return self._send_json(res)
+            if parsed.path == "/api/export-csv":
+                with last_offers_lock:
+                    copy_offers = list(last_offers)
+                buf = io.StringIO()
+                buf.write("\ufeff")
+                w = csv.writer(buf)
+                w.writerow(["Store", "Title", "Price", "Currency", "VsAverage%", "Accessory", "Rating", "URL"])
+                for o in copy_offers:
+                    w.writerow([o["store"], o["title"], f"{o['price']:.2f}", o["currency"], f"{o['diffVsAvgPct']:.1f}%", o["isAccessory"], o["rating"], o["url"]])
+                raw = buf.getvalue().encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="priceradar_prices.csv"')
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            return super().do_GET()
+
+        def do_POST(self):
+            nonlocal last_offers
+            parsed = urllib.parse.urlparse(self.path)
+            body = self._read_json()
+            if parsed.path == "/api/settings":
+                return self._send_json(store.update_settings(body))
+            if parsed.path == "/api/countries":
+                return self._send_json({"countries": store.add_or_toggle_country(body)})
+            if parsed.path == "/api/inspect-url":
+                country = store.get_country(body.get("country") or store.snapshot()["settings"]["defaultCountry"])
+                o = inspect_candidate({"url": (body.get("url") or "").strip(), "title": ""}, country)
+                if not o:
+                    return self._send_json({"error": "لم نتمكن من قراءة السعر تلقائياً من هذا الرابط"})
+                return self._send_json({"offer": o})
+            if parsed.path == "/api/tracked":
+                return self._send_json(store.add_tracked(body))
+            if parsed.path == "/api/tracked/refresh":
+                tid = body.get("id", "")
+                if tid:
+                    item, err = refresh_one(tid)
+                    return self._send_json({"item": item, "error": err})
+                refreshed = [refresh_one(it["id"])[0] for it in store.snapshot()["tracked"]]
+                return self._send_json({"tracked": refreshed})
+            if parsed.path == "/api/demo":
+                tracked = store.seed_demo()
+                country = store.get_country("AE")
+                now = now_iso()
+                demo_offers = [
+                    {"id": "d1", "title": "Apple iPhone 16 Pro 256GB Desert Titanium (UAE)", "price": 4149, "currency": "AED", "store": "Noon UAE", "domain": "noon.com", "url": "https://www.noon.com/uae-en/", "image": "", "rating": 4.8, "source": "demo", "fetchedAt": now},
+                    {"id": "d2", "title": "Apple iPhone 16 Pro 256GB — Official UAE Warranty", "price": 4299, "currency": "AED", "store": "Amazon.ae", "domain": "amazon.ae", "url": "https://www.amazon.ae/", "image": "", "rating": 4.7, "source": "demo", "fetchedAt": now},
+                    {"id": "d3", "title": "Apple iPhone 16 Pro 256GB 5G Smartphone", "price": 4499, "currency": "AED", "store": "Sharaf DG", "domain": "uae.sharafdg.com", "url": "https://uae.sharafdg.com/", "image": "", "rating": 4.6, "source": "demo", "fetchedAt": now},
+                    {"id": "d4", "title": "iPhone 16 Pro 256GB Natural Titanium", "price": 4549, "currency": "AED", "store": "Jumbo Electronics", "domain": "jumbo.ae", "url": "https://www.jumbo.ae/", "image": "", "rating": 4.5, "source": "demo", "fetchedAt": now},
+                    {"id": "d5", "title": "Apple iPhone 16 Pro 256GB Middle East Version", "price": 4599, "currency": "AED", "store": "Virgin Megastore", "domain": "virginmegastore.ae", "url": "https://www.virginmegastore.ae/", "image": "", "rating": 4.6, "source": "demo", "fetchedAt": now},
+                    {"id": "d6", "title": "Apple iPhone 16 Pro 256GB Unlocked", "price": 4699, "currency": "AED", "store": "Carrefour UAE", "domain": "carrefouruae.com", "url": "https://www.carrefouruae.com/", "image": "", "rating": 4.4, "source": "demo", "fetchedAt": now},
+                    {"id": "d7", "title": "MagSafe Clear Case Cover for iPhone 16 Pro", "price": 59, "currency": "AED", "store": "Amazon.ae", "domain": "amazon.ae", "url": "https://www.amazon.ae/", "image": "", "rating": 4.3, "source": "demo", "fetchedAt": now},
+                ]
+                an = analyze_offers("iPhone 16 Pro 256GB", demo_offers)
+                with last_offers_lock:
+                    last_offers = demo_offers
+                return self._send_json({
+                    "tracked": tracked,
+                    "search": {"query": "iPhone 16 Pro 256GB", "country": country, "mode": "demo_preview", "offers": demo_offers, "analysis": an, "durationMs": 28, "searchedAt": now},
+                })
+            self.send_error(404)
+
+        def do_PATCH(self):
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == "/api/tracked":
+                body = self._read_json()
+                updated = store.update_target(body.get("id"), body.get("targetPrice", 0))
+                if not updated:
+                    return self._send_json({"error": "not found"}, 404)
+                return self._send_json(updated)
+            self.send_error(404)
+
+        def do_DELETE(self):
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == "/api/tracked":
+                qs = urllib.parse.parse_qs(parsed.query)
+                tid = (qs.get("id") or [""])[0]
+                store.delete_tracked(tid)
+                return self._send_json({"ok": True})
+            self.send_error(404)
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    actual_port = httpd.server_address[1]
+    url = f"http://127.0.0.1:{actual_port}/"
+    print(f"PriceRadar UAE (Python Edition) running at {url}")
+    if open_browser:
+        threading.Timer(0.3, lambda: launch_desktop_window(url)).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--no-browser", action="store_true")
+    args = ap.parse_args()
+    run_server(port=args.port, open_browser=not args.no_browser)
