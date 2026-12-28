@@ -384,13 +384,107 @@ def _walk_jsonld(node, cand, dom, store_name, country):
     return None
 
 
-def inspect_candidate(cand, country):
+NOISE_TITLE_PHRASES = [
+    "best ", "top 10", "top 5", "review", " vs ", "compare ", "comparison",
+    "all mobile", "shop all", "category", "deals & offers", "مراجعة", "مقارنة", "أفضل ",
+]
+
+VARIANT_MODIFIERS = {"max", "ultra", "plus", "mini", "lite", "fe", "pro", "air", "slim", "se", "fold", "flip"}
+
+STOP_WORDS = {
+    "the", "and", "for", "with", "buy", "price", "online", "uae", "dubai", "abudhabi",
+    "aed", "sar", "usd", "new", "original", "official", "best", "cheap", "offer", "sale",
+    "في", "من", "عن", "على", "سعر", "شراء", "الامارات", "الإمارات", "دبي", "درهم", "اصلي", "جديد",
+}
+
+
+def normalize_match_text(s):
+    s = (s or "").lower()
+    # Normalize common Arabic letter forms
+    for src_ch, dst_ch in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ة", "ه"), ("ى", "ي")):
+        s = s.replace(src_ch, dst_ch)
+    # Keep letters, digits, Arabic chars; turn punctuation into spaces
+    s = re.sub(r"[^a-z0-9\u0600-\u06ff]+", " ", s)
+    return RE_SPACE.sub(" ", s).strip()
+
+
+def extract_query_tokens(query):
+    norm = normalize_match_text(query)
+    raw_tokens = [t for t in norm.split() if len(t) >= 1 and t not in STOP_WORDS]
+    critical = []
+    regular = []
+    for tok in raw_tokens:
+        has_digit = any(c.isdigit() for c in tok)
+        if has_digit or tok in VARIANT_MODIFIERS:
+            critical.append(tok)
+        elif len(tok) >= 2:
+            regular.append(tok)
+    return critical, regular
+
+
+def is_relevant_offer(query, title, url="", strict_variant=True):
+    """Strict relevance gate ensuring returned cards actually match the searched product."""
+    if not query or not title:
+        return False
+    t_norm = normalize_match_text(title)
+    u_norm = normalize_match_text(urllib.parse.unquote(url or ""))
+    combined = f"{t_norm} {u_norm}"
+
+    # Reject obvious article / review / comparison / generic category pages
+    t_lower = title.lower()
+    if any(np in t_lower for np in NOISE_TITLE_PHRASES):
+        return False
+
+    critical, regular = extract_query_tokens(query)
+    title_words = set(t_norm.split())
+    combined_words = set(combined.split())
+
+    def token_present(tok, word_set, full_str):
+        if tok in word_set:
+            return True
+        # Handle glued model tokens like "esp32s3" or "wh1000xm5" or "256gb"
+        if len(tok) >= 3 and tok in full_str.replace(" ", ""):
+            return True
+        return False
+
+    # 1. ALL critical tokens (model numbers like 16, s25, xm5, esp32, s3, pro, ultra) MUST appear in the title!
+    for ct in critical:
+        if not token_present(ct, title_words, t_norm):
+            return False
+
+    # 2. Brand / core words: require at least 75% (or 100% if <= 2 words) in title/url
+    if regular:
+        matched_title = sum(1 for rt in regular if token_present(rt, title_words, t_norm))
+        matched_any = sum(1 for rt in regular if token_present(rt, combined_words, combined))
+        if matched_title == 0:
+            return False
+        need = len(regular) if len(regular) <= 2 else max(2, int(len(regular) * 0.7))
+        if matched_any < need:
+            return False
+
+    # 3. Variant mismatch guard: e.g. user searched "iPhone 16 Pro", reject "iPhone 16 Pro Max" in strict mode
+    if strict_variant:
+        q_words = set(normalize_match_text(query).split())
+        conflicting = ("max", "ultra", "plus", "mini", "lite", "fe")
+        for mod in conflicting:
+            if mod in title_words and mod not in q_words:
+                return False
+
+    return True
+
+
+def inspect_candidate(cand, country, query=""):
     url = cand["url"]
     dom = extract_domain(url)
     store_name = friendly_store(dom)
 
-    # First check snippet price as instant backup before network fetch
-    snippet_text = f"{cand.get('title', '')} {cand.get('snippet', '')}".strip()
+    # Pre-check search title + snippet relevance before wasting network time on unrelated pages!
+    cand_title = cand.get("title", "")
+    if query and cand_title and not is_relevant_offer(query, cand_title, url, strict_variant=False):
+        return None
+
+    # First check snippet price as backup before network fetch
+    snippet_text = f"{cand_title} {cand.get('snippet', '')}".strip()
     snip_p, snip_c = extract_price_text(snippet_text, country)
 
     try:
@@ -405,6 +499,8 @@ def inspect_candidate(cand, country):
                 parsed = json.loads(raw_json.strip())
                 offer = _walk_jsonld(parsed, cand, dom, store_name, country)
                 if offer:
+                    if query and not is_relevant_offer(query, offer["title"], url, strict_variant=False):
+                        continue
                     if not offer["image"]:
                         offer["image"] = extract_og_image(body)
                     return offer
@@ -418,7 +514,9 @@ def inspect_candidate(cand, country):
                 p = parse_number(metas[mk])
                 if p > 0:
                     curr = metas.get("product:price:currency") or metas.get("og:price:currency") or ""
-                    title = metas.get("og:title") or cand.get("title") or extract_page_title(body)
+                    title = metas.get("og:title") or cand_title or extract_page_title(body)
+                    if query and not is_relevant_offer(query, title, url, strict_variant=False):
+                        break
                     return build_offer(title, p, curr, dom, store_name, url, metas.get("og:image", ""), 0, "opengraph", country)
 
         # 3. Microdata itemprop="price"
@@ -428,27 +526,28 @@ def inspect_candidate(cand, country):
             if p > 0:
                 mc = RE_MICRO_CURR.search(body)
                 curr = mc.group(1) if mc else ""
-                title = extract_page_title(body) or cand.get("title", "")
-                return build_offer(title, p, curr, dom, store_name, url, extract_og_image(body), 0, "microdata", country)
+                title = extract_page_title(body) or cand_title
+                if not query or is_relevant_offer(query, title, url, strict_variant=False):
+                    return build_offer(title, p, curr, dom, store_name, url, extract_og_image(body), 0, "microdata", country)
 
-        # 4. Embedded React/Next.js/Magento JSON price near target currency
-        if country["currency"].lower() in body.lower() or dom.endswith(".ae"):
+        # 4. Embedded React/Next.js/Magento JSON price ONLY if page title strictly matches product!
+        page_title = extract_page_title(body) or cand_title
+        if (not query or is_relevant_offer(query, page_title, url, strict_variant=False)) and (country["currency"].lower() in body.lower() or dom.endswith(".ae")):
             em = RE_JSON_EMBED_PRICE.search(body)
             if em:
                 p = parse_number(em.group(1))
                 if 10 <= p <= 250000:
-                    title = extract_page_title(body) or cand.get("title", "")
-                    return build_offer(title, p, country["currency"], dom, store_name, url, extract_og_image(body), 0, "embedded_json", country)
+                    return build_offer(page_title, p, country["currency"], dom, store_name, url, extract_og_image(body), 0, "embedded_json", country)
 
-        # 5. Contextual currency text on page
-        p, c = extract_price_text(clean_text(body), country)
-        if p > 0:
-            title = extract_page_title(body) or cand.get("title", "")
-            return build_offer(title, p, c, dom, store_name, url, extract_og_image(body), 0, "page_text", country)
+        # 5. Contextual currency text on page (only when page title matches!)
+        if not query or is_relevant_offer(query, page_title, url, strict_variant=False):
+            p, c = extract_price_text(clean_text(body), country)
+            if p > 0:
+                return build_offer(page_title, p, c, dom, store_name, url, extract_og_image(body), 0, "page_text", country)
 
-    # 6. Snippet fallback (works even if store uses JS-only rendering!)
-    if snip_p > 0:
-        return build_offer(cand.get("title", store_name), snip_p, snip_c, dom, store_name, url, "", 0, "search_snippet", country)
+    # 6. Snippet fallback (only if candidate title matches the searched product!)
+    if snip_p > 0 and (not query or is_relevant_offer(query, cand_title, url, strict_variant=False)):
+        return build_offer(cand_title or store_name, snip_p, snip_c, dom, store_name, url, "", 0, "search_snippet", country)
     return None
 
 
@@ -704,7 +803,11 @@ def search_open_web(query, country, serper_key=""):
         except Exception:
             pass
 
-    queries = [f"{query} {country['querySuffixEn']}", f"{query} buy online {country['nameEn']}"]
+    queries = [
+        f'"{query}" {country["querySuffixEn"]}',
+        f"{query} {country['querySuffixEn']}",
+        f'"{query}" buy online {country["nameEn"]}',
+    ]
     if contains_arabic(query) and country.get("querySuffixAr"):
         queries.append(f"{query} {country['querySuffixAr']}")
 
@@ -722,7 +825,7 @@ def search_open_web(query, country, serper_key=""):
             ex.submit(_query_noon_uae, query, country),
             ex.submit(_query_pricena_uae, query, country),
         ]
-        for f in concurrent.futures.as_completed(cand_futs, timeout=12):
+        for f in concurrent.futures.as_completed(cand_futs, timeout=13):
             try:
                 raw_cands.extend(f.result())
             except Exception:
@@ -741,6 +844,9 @@ def search_open_web(query, country, serper_key=""):
         dom = extract_domain(u)
         if not dom or is_blocked(dom) or dom_count.get(dom, 0) >= 2:
             continue
+        # Only crawl candidate pages whose title matches the searched product!
+        if c.get("title") and not is_relevant_offer(query, c["title"], u, strict_variant=False):
+            continue
         seen_url.add(u)
         dom_count[dom] = dom_count.get(dom, 0) + 1
         c["url"] = u
@@ -748,28 +854,34 @@ def search_open_web(query, country, serper_key=""):
         if len(cands) >= 18:
             break
 
-    offers, seen_key = [], set()
+    raw_offers, seen_key = [], set()
     for o in direct_offers:
+        if not is_relevant_offer(query, o["title"], o["url"], strict_variant=False):
+            continue
         key = f"{o['domain']}|{round(o['price'])}"
         if key not in seen_key:
             seen_key.add(key)
-            offers.append(o)
+            raw_offers.append(o)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
-        futs = [ex.submit(inspect_candidate, c, country) for c in cands]
+        futs = [ex.submit(inspect_candidate, c, country, query) for c in cands]
         for f in concurrent.futures.as_completed(futs, timeout=14):
             try:
                 o = f.result()
-                if o and o["price"] > 0:
+                if o and o["price"] > 0 and is_relevant_offer(query, o["title"], o["url"], strict_variant=False):
                     key = f"{o['domain']}|{round(o['price'])}"
                     if key not in seen_key:
                         seen_key.add(key)
-                        offers.append(o)
+                        raw_offers.append(o)
             except Exception:
                 pass
 
+    # Prefer strict variant matches (e.g. "iPhone 16 Pro" excludes "Pro Max") when >= 2 strict matches exist
+    strict_offers = [o for o in raw_offers if is_relevant_offer(query, o["title"], o["url"], strict_variant=True)]
+    offers = strict_offers if len(strict_offers) >= 2 else raw_offers
+
     if not offers:
-        res["warning"] = f"تم فحص {len(cands)} رابطاً ولم يتم استخراج سعر مباشر — جرّب اسم منتج أدق أو أضف مفتاح Serper.dev المجاني من الإعدادات (2,500 بحث مجاني لنتائج Google Shopping الفورية!)."
+        res["warning"] = "لم يتم العثور على عروض مطابقة تماماً لهذا الاسم حالياً — جرّب اسم المنتج بشكل أوضح بالإنجليزية (مثلاً: iPhone 16 Pro 256GB) أو الصق رابط المنتج مباشرة."
     res["offers"] = offers
     res["analysis"] = analyze_offers(query, offers)
     res["durationMs"] = int((time.time() - t0) * 1000)
