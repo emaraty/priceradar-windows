@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """
-رادار الأسعار للويندوز — PriceRadar UAE (Python Zero-Dependency Edition)
+رادار الأسعار للويندوز — PriceRadar UAE v1.3 (Python Zero-Dependency Edition)
+100% Free Multi-Engine Broad Open-Web UAE Price Discovery + Structured Store Extractor.
 Works smoothly under Windows 11 Smart App Control using official Microsoft Store Python.
-100% Python Standard Library — NO pip install required!
 """
 
 import argparse
+import base64
 import concurrent.futures
 import csv
+import gzip
 import html
 import io
 import json
-import math
 import os
 import re
-import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -22,6 +23,8 @@ import time
 import urllib.parse
 import urllib.request
 import webbrowser
+import xml.etree.ElementTree as ET
+import zlib
 from datetime import datetime, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -37,6 +40,7 @@ BLOCKED_DOMAINS = [
     "versus.com", "nanoreview.net", "notebookcheck.net", "techradar.com",
     "tomsguide.com", "theverge.com", "cnet.com", "pcmag.com", "forbes.com",
     "bing.com", "google.com", "duckduckgo.com", "yahoo.com", "microsoft.com",
+    "apple.com", "support.apple.com", "zhihu.com", "medium.com",
 ]
 
 ACCESSORY_WORDS = [
@@ -65,6 +69,18 @@ KNOWN_STORES = {
     "desertcart.ae": "Desertcart UAE",
     "extra.com": "eXtra",
     "jarir.com": "Jarir Bookstore",
+    "istyle.ae": "iSTYLE UAE",
+    "eros.ae": "Eros UAE",
+    "mygsm.me": "MyGSM Dubai",
+    "du.ae": "du UAE",
+    "etisalat.ae": "e& UAE",
+    "ae.pricena.com": "Pricena UAE",
+    "pricena.com": "Pricena UAE",
+    "kanbkam.com": "Kanbkam UAE",
+    "cartlow.com": "Cartlow UAE",
+    "revibe.me": "Revibe UAE",
+    "computerplaza-online.com": "Computer Plaza Dubai",
+    "gccgamers.com": "GCC Gamers",
 }
 
 RE_JSONLD = re.compile(r'(?is)<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>')
@@ -73,17 +89,22 @@ RE_META = re.compile(r'(?is)<meta\s+[^>]*>')
 RE_ATTR = re.compile(r'(?i)([a-zA-Z0-9:_-]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')')
 RE_MICRO_PRICE = re.compile(r'(?i)itemprop=["\']price["\'][^>]*content=["\']([0-9][0-9,\.]*)["\']')
 RE_MICRO_CURR = re.compile(r'(?i)itemprop=["\']priceCurrency["\'][^>]*content=["\']([A-Z]{3})["\']')
+RE_JSON_EMBED_PRICE = re.compile(r'(?i)"(?:sale_price|final_price|price_amount|offerPrice|sellingPrice|currentPrice|lowPrice|price)"\s*:\s*"?([0-9]{2,6}(?:\.[0-9]{1,2})?)"?')
 RE_NUMBER = re.compile(r'[0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?')
 RE_TAGS = re.compile(r'(?s)<[^>]+>')
 RE_SPACE = re.compile(r'\s+')
-RE_DDG = re.compile(r'(?is)<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>(.*?)</a>.*?<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>')
-RE_BING = re.compile(r'(?is)<li[^>]+class="[^"]*b_algo[^"]*"[^>]*>.*?<h2[^>]*><a[^>]+href="(https?://[^"]+)"[^>]*>(.*?)</a></h2>(.*?)</li>')
+RE_BING_ALGO = re.compile(r'(?is)<li[^>]+class="[^"]*b_algo[^"]*"[^>]*>(.*?)</li>')
+RE_HREF_TITLE = re.compile(r'(?is)<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>')
+RE_DDG_LITE = re.compile(r'(?is)<a[^>]+class=[\'"]result-link[\'"][^>]+href=[\'"]([^\'"]+)[\'"][^>]*>(.*?)</a>.*?<td[^>]+class=[\'"]result-snippet[\'"][^>]*>(.*?)</td>')
+RE_DDG_HTML = re.compile(r'(?is)<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>(.*?)</a>.*?<a[^>]+class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>')
 RE_YAHOO = re.compile(r'(?is)<h3[^>]+class="[^"]*title[^"]*"[^>]*>.*?<a[^>]+href="(https?://[^"]+)"[^>]*>(.*?)</a>.*?</h3>(.*?)</(?:div|li)>')
+
+SSL_CTX = ssl.create_default_context()
 
 
 def default_countries():
     return [
-        {"code": "AE", "nameAr": "الإمارات", "nameEn": "United Arab Emirates", "flag": "🇦🇪", "currency": "AED", "currencySymbol": "د.إ", "usdToLocal": 3.6725, "enabled": True, "querySuffixEn": "price UAE AED", "querySuffixAr": "سعر الامارات درهم", "marketLocale": "en-AE", "currencyTokens": ["AED", "DHS", "DH", "د.إ", "درهم"]},
+        {"code": "AE", "nameAr": "الإمارات", "nameEn": "United Arab Emirates", "flag": "🇦🇪", "currency": "AED", "currencySymbol": "د.إ", "usdToLocal": 3.6725, "enabled": True, "querySuffixEn": "price UAE AED", "querySuffixAr": "سعر الامارات درهم", "marketLocale": "en-AE", "currencyTokens": ["AED", "DHS", "Dhs.", "Dhs", "DH", "د.إ", "درهم"]},
         {"code": "SA", "nameAr": "السعودية", "nameEn": "Saudi Arabia", "flag": "🇸🇦", "currency": "SAR", "currencySymbol": "ر.س", "usdToLocal": 3.75, "enabled": False, "querySuffixEn": "price Saudi Arabia SAR", "querySuffixAr": "سعر السعودية ريال", "marketLocale": "en-SA", "currencyTokens": ["SAR", "SR", "ر.س", "ريال"]},
         {"code": "KW", "nameAr": "الكويت", "nameEn": "Kuwait", "flag": "🇰🇼", "currency": "KWD", "currencySymbol": "د.ك", "usdToLocal": 0.307, "enabled": False, "querySuffixEn": "price Kuwait KWD", "querySuffixAr": "سعر الكويت دينار", "marketLocale": "en-KW", "currencyTokens": ["KWD", "KD", "د.ك"]},
         {"code": "QA", "nameAr": "قطر", "nameEn": "Qatar", "flag": "🇶🇦", "currency": "QAR", "currencySymbol": "ر.ق", "usdToLocal": 3.64, "enabled": False, "querySuffixEn": "price Qatar QAR", "querySuffixAr": "سعر قطر ريال", "marketLocale": "en-QA", "currencyTokens": ["QAR", "QR", "ر.ق"]},
@@ -102,6 +123,50 @@ def clean_text(s):
     s = RE_TAGS.sub(" ", s or "")
     s = html.unescape(s)
     return RE_SPACE.sub(" ", s).strip()
+
+
+def unwrap_redirect_url(raw_url):
+    """Unwrap Bing ck/a base64 redirects, DuckDuckGo uddg redirects, and Yahoo /RU= redirects."""
+    if not raw_url:
+        return ""
+    raw_url = html.unescape(raw_url.strip())
+    if raw_url.startswith("//"):
+        raw_url = "https:" + raw_url
+
+    # 1. Bing ck/a?u=a1<base64url>
+    if "bing.com/ck/a" in raw_url:
+        try:
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(raw_url).query)
+            u_param = (qs.get("u") or [""])[0]
+            if u_param.startswith("a1"):
+                b64 = u_param[2:]
+                pad = "=" * ((4 - len(b64) % 4) % 4)
+                decoded = base64.urlsafe_b64decode(b64 + pad).decode("utf-8", errors="ignore")
+                if decoded.startswith("http"):
+                    return decoded.split("#")[0]
+        except Exception:
+            pass
+
+    # 2. DuckDuckGo uddg=
+    if "uddg=" in raw_url:
+        try:
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(raw_url).query)
+            if qs.get("uddg"):
+                return qs["uddg"][0].split("#")[0]
+        except Exception:
+            pass
+
+    # 3. Yahoo /RU=
+    if "/RU=" in raw_url:
+        try:
+            part = raw_url.split("/RU=", 1)[1].split("/RK=", 1)[0]
+            dec = urllib.parse.unquote(part)
+            if dec.startswith("http"):
+                return dec.split("#")[0]
+        except Exception:
+            pass
+
+    return raw_url.split("#")[0]
 
 
 def extract_domain(raw_url):
@@ -146,23 +211,35 @@ def contains_arabic(s):
     return any("\u0600" <= ch <= "\u06ff" for ch in (s or ""))
 
 
-def fetch_html(url, timeout=7, max_bytes=450_000):
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-AE,en-US;q=0.9,ar-AE;q=0.8",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = resp.read(max_bytes)
-        return data.decode("utf-8", errors="ignore")
+def fetch_text(url, timeout=8, max_bytes=520_000, extra_headers=None):
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-AE,en-US;q=0.9,ar-AE;q=0.8",
+        "Accept-Encoding": "gzip, deflate",
+    }
+    if extra_headers:
+        headers.update(extra_headers)
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as resp:
+        raw = resp.read(max_bytes)
+        enc = (resp.headers.get("Content-Encoding") or "").lower()
+        if "gzip" in enc or raw[:2] == b"\x1f\x8b":
+            try:
+                raw = gzip.decompress(raw)
+            except Exception:
+                pass
+        elif "deflate" in enc:
+            try:
+                raw = zlib.decompress(raw)
+            except Exception:
+                pass
+        return raw.decode("utf-8", errors="ignore")
 
 
 def parse_meta_map(body):
     out = {}
-    for tag in RE_META.findall(body)[:250]:
+    for tag in RE_META.findall(body)[:260]:
         k, v = "", ""
         for a, v1, v2 in RE_ATTR.findall(tag):
             al = a.lower()
@@ -191,16 +268,17 @@ def extract_page_title(body):
 
 
 def extract_price_text(text, country):
-    for tok in country.get("currencyTokens", [country["currency"]]):
+    tokens = country.get("currencyTokens") or [country["currency"]]
+    for tok in tokens:
         if not tok:
             continue
         esc = re.escape(tok)
-        m1 = re.search(rf"(?i)(?:^|[\s(:>]){esc}\s*([0-9]{{1,3}}(?:,[0-9]{{3}})*(?:\.[0-9]{{1,2}})?|[0-9]{{2,6}}(?:\.[0-9]{{1,2}})?)", text)
+        m1 = re.search(rf"(?i)(?:^|[\s(:>•\-|]){esc}\.?\s*([0-9]{{1,3}}(?:,[0-9]{{3}})*(?:\.[0-9]{{1,2}})?|[0-9]{{2,6}}(?:\.[0-9]{{1,2}})?)", text)
         if m1:
             p = parse_number(m1.group(1))
             if 5 <= p <= 500000:
                 return p, country["currency"]
-        m2 = re.search(rf"(?i)([0-9]{{1,3}}(?:,[0-9]{{3}})*(?:\.[0-9]{{1,2}})?|[0-9]{{2,6}}(?:\.[0-9]{{1,2}})?)\s*{esc}(?:$|[\s),.<])", text)
+        m2 = re.search(rf"(?i)([0-9]{{1,3}}(?:,[0-9]{{3}})*(?:\.[0-9]{{1,2}})?|[0-9]{{2,6}}(?:\.[0-9]{{1,2}})?)\s*{esc}\.?(?:$|[\s),.<•\-|])", text)
         if m2:
             p = parse_number(m2.group(1))
             if 5 <= p <= 500000:
@@ -310,12 +388,18 @@ def inspect_candidate(cand, country):
     url = cand["url"]
     dom = extract_domain(url)
     store_name = friendly_store(dom)
+
+    # First check snippet price as instant backup before network fetch
+    snippet_text = f"{cand.get('title', '')} {cand.get('snippet', '')}".strip()
+    snip_p, snip_c = extract_price_text(snippet_text, country)
+
     try:
-        body = fetch_html(url, timeout=6)
+        body = fetch_text(url, timeout=6)
     except Exception:
         body = ""
 
     if len(body) > 200:
+        # 1. Schema.org JSON-LD (Gold standard across UAE & global e-commerce!)
         for raw_json in RE_JSONLD.findall(body)[:12]:
             try:
                 parsed = json.loads(raw_json.strip())
@@ -327,6 +411,7 @@ def inspect_candidate(cand, country):
             except Exception:
                 continue
 
+        # 2. OpenGraph product meta tags
         metas = parse_meta_map(body)
         for mk in ("product:price:amount", "og:price:amount", "twitter:data1"):
             if mk in metas:
@@ -336,6 +421,7 @@ def inspect_candidate(cand, country):
                     title = metas.get("og:title") or cand.get("title") or extract_page_title(body)
                     return build_offer(title, p, curr, dom, store_name, url, metas.get("og:image", ""), 0, "opengraph", country)
 
+        # 3. Microdata itemprop="price"
         mp = RE_MICRO_PRICE.search(body)
         if mp:
             p = parse_number(mp.group(1))
@@ -345,39 +431,80 @@ def inspect_candidate(cand, country):
                 title = extract_page_title(body) or cand.get("title", "")
                 return build_offer(title, p, curr, dom, store_name, url, extract_og_image(body), 0, "microdata", country)
 
+        # 4. Embedded React/Next.js/Magento JSON price near target currency
+        if country["currency"].lower() in body.lower() or dom.endswith(".ae"):
+            em = RE_JSON_EMBED_PRICE.search(body)
+            if em:
+                p = parse_number(em.group(1))
+                if 10 <= p <= 250000:
+                    title = extract_page_title(body) or cand.get("title", "")
+                    return build_offer(title, p, country["currency"], dom, store_name, url, extract_og_image(body), 0, "embedded_json", country)
+
+        # 5. Contextual currency text on page
         p, c = extract_price_text(clean_text(body), country)
         if p > 0:
             title = extract_page_title(body) or cand.get("title", "")
             return build_offer(title, p, c, dom, store_name, url, extract_og_image(body), 0, "page_text", country)
 
-    snippet = f"{cand.get('title', '')} {cand.get('snippet', '')}".strip()
-    if snippet:
-        p, c = extract_price_text(snippet, country)
-        if p > 0:
-            return build_offer(cand.get("title", store_name), p, c, dom, store_name, url, "", 0, "search_snippet", country)
+    # 6. Snippet fallback (works even if store uses JS-only rendering!)
+    if snip_p > 0:
+        return build_offer(cand.get("title", store_name), snip_p, snip_c, dom, store_name, url, "", 0, "search_snippet", country)
     return None
 
 
-def _query_bing(q, country):
-    u = f"https://www.bing.com/search?q={urllib.parse.quote_plus(q)}&setlang=en&cc={country['code']}&count=15"
+# ==================== MULTI-ENGINE BROAD OPEN-WEB DISCOVERY ====================
+
+def _query_bing_rss(q, country):
+    """Bing RSS XML returns clean direct store URLs + price snippets with zero HTML regex fragility!"""
+    u = f"https://www.bing.com/search?q={urllib.parse.quote_plus(q)}&format=rss&cc={country['code']}&setlang=en"
     try:
-        body = fetch_html(u, timeout=7, max_bytes=350_000)
-        return [{"url": html.unescape(m[0]), "title": clean_text(m[1]), "snippet": clean_text(m[2])} for m in RE_BING.findall(body)[:15]]
+        xml_text = fetch_text(u, timeout=8, max_bytes=350_000)
+        root = ET.fromstring(xml_text)
+        out = []
+        for item in root.findall(".//item")[:16]:
+            title = clean_text(item.findtext("title") or "")
+            link = unwrap_redirect_url(item.findtext("link") or "")
+            desc = clean_text(item.findtext("description") or "")
+            if link.startswith("http"):
+                out.append({"url": link, "title": title, "snippet": desc, "src": "bing_rss"})
+        return out
     except Exception:
         return []
 
 
-def _query_ddg(q):
-    u = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote_plus(q)}"
+def _query_bing_web(q, country):
+    u = f"https://www.bing.com/search?q={urllib.parse.quote_plus(q)}&setlang=en&cc={country['code']}&count=15"
     try:
-        body = fetch_html(u, timeout=7, max_bytes=300_000)
+        body = fetch_text(u, timeout=8, max_bytes=420_000)
         out = []
-        for href, title, snip in RE_DDG.findall(body)[:15]:
-            raw = html.unescape(href)
-            qs = urllib.parse.parse_qs(urllib.parse.urlparse(raw).query)
-            if "uddg" in qs and qs["uddg"]:
-                raw = qs["uddg"][0]
-            out.append({"url": raw, "title": clean_text(title), "snippet": clean_text(snip)})
+        for block in RE_BING_ALGO.findall(body)[:15]:
+            m = RE_HREF_TITLE.search(block)
+            if not m:
+                continue
+            link = unwrap_redirect_url(m.group(1))
+            title = clean_text(m.group(2))
+            snip = clean_text(block)
+            if link.startswith("http"):
+                out.append({"url": link, "title": title, "snippet": snip, "src": "bing_web"})
+        return out
+    except Exception:
+        return []
+
+
+def _query_ddg_lite(q):
+    u = f"https://lite.duckduckgo.com/lite/?q={urllib.parse.quote_plus(q)}"
+    try:
+        body = fetch_text(u, timeout=8, max_bytes=300_000)
+        out = []
+        for href, title, snip in RE_DDG_LITE.findall(body)[:15]:
+            link = unwrap_redirect_url(href)
+            if link.startswith("http"):
+                out.append({"url": link, "title": clean_text(title), "snippet": clean_text(snip), "src": "ddg_lite"})
+        if not out:
+            for href, title, snip in RE_DDG_HTML.findall(body)[:15]:
+                link = unwrap_redirect_url(href)
+                if link.startswith("http"):
+                    out.append({"url": link, "title": clean_text(title), "snippet": clean_text(snip), "src": "ddg_html"})
         return out
     except Exception:
         return []
@@ -386,17 +513,67 @@ def _query_ddg(q):
 def _query_yahoo(q):
     u = f"https://search.yahoo.com/search?p={urllib.parse.quote_plus(q)}"
     try:
-        body = fetch_html(u, timeout=7, max_bytes=300_000)
+        body = fetch_text(u, timeout=8, max_bytes=320_000)
         out = []
         for href, title, snip in RE_YAHOO.findall(body)[:12]:
-            raw = html.unescape(href)
-            if "/RU=" in raw:
-                part = raw.split("/RU=", 1)[1].split("/RK=", 1)[0]
-                dec = urllib.parse.unquote(part)
-                if dec.startswith("http"):
-                    raw = dec
-            out.append({"url": raw, "title": clean_text(title), "snippet": clean_text(snip)})
+            link = unwrap_redirect_url(href)
+            if link.startswith("http"):
+                out.append({"url": link, "title": clean_text(title), "snippet": clean_text(snip), "src": "yahoo"})
         return out
+    except Exception:
+        return []
+
+
+def _query_noon_uae(query, country):
+    """Direct public catalog lookup for Noon UAE (fast JSON with images & ratings)."""
+    if country["code"] not in ("AE", "SA", "EG"):
+        return []
+    locale_map = {"AE": "en-ae", "SA": "en-sa", "EG": "en-eg"}
+    loc = locale_map[country["code"]]
+    u = f"https://www.noon.com/_svc/catalog/api/v3/u/search?q={urllib.parse.quote_plus(query)}"
+    try:
+        raw = fetch_text(u, timeout=7, max_bytes=350_000, extra_headers={
+            "x-locale": loc,
+            "Accept": "application/json",
+            "Referer": f"https://www.noon.com/{country['code'].lower()}-en/",
+        })
+        data = json.loads(raw)
+        hits = data.get("hits") or []
+        out = []
+        for h in hits[:6]:
+            price = parse_float_any(h.get("sale_price") or h.get("price"))
+            if price <= 0:
+                continue
+            title = str(h.get("name") or "")
+            sku = str(h.get("sku") or "")
+            url_slug = str(h.get("url") or sku)
+            link = f"https://www.noon.com/{country['code'].lower()}-en/{url_slug}/{sku}/p/" if sku else f"https://www.noon.com/{country['code'].lower()}-en/"
+            img_key = str(h.get("image_key") or "")
+            img = f"https://f.nooncdn.com/p/{img_key}.jpg?format=jpg&width=400" if img_key else ""
+            rating = parse_float_any((h.get("product_rating") or {}).get("value") if isinstance(h.get("product_rating"), dict) else 0)
+            out.append(build_offer(title, price, country["currency"], "noon.com", f"Noon {country['code']}", link, img, round(rating, 1), "noon_api", country))
+        return out
+    except Exception:
+        return []
+
+
+def _query_pricena_uae(query, country):
+    """Pricena UAE aggregates dozens of UAE online stores in AED."""
+    if country["code"] not in ("AE", "SA", "EG", "KW", "QA"):
+        return []
+    sub = {"AE": "ae", "SA": "sa", "EG": "eg", "KW": "kw", "QA": "qa"}[country["code"]]
+    u = f"https://{sub}.pricena.com/en/search?s={urllib.parse.quote_plus(query)}"
+    try:
+        body = fetch_text(u, timeout=7, max_bytes=400_000)
+        offers = []
+        # Look for product items with data/link & AED price in Pricena HTML
+        for m in re.finditer(r'(?is)<a[^>]+href="(https?://[^"]*pricena\.com/en/product/[^"]+)"[^>]*title="([^"]+)"[^>]*>.*?([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)\s*(?:AED|SAR|EGP|KWD|QAR)', body):
+            p = parse_number(m.group(3))
+            if p >= 5:
+                offers.append(build_offer(clean_text(m.group(2)), p, country["currency"], f"{sub}.pricena.com", f"Pricena {country['code']}", m.group(1), "", 0, "pricena", country))
+            if len(offers) >= 5:
+                break
+        return offers
     except Exception:
         return []
 
@@ -409,7 +586,7 @@ def _search_serper(query, country, api_key):
         headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=10) as resp:
+    with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     offers = []
     for it in data.get("shopping", []):
@@ -532,21 +709,33 @@ def search_open_web(query, country, serper_key=""):
         queries.append(f"{query} {country['querySuffixAr']}")
 
     raw_cands = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=9) as ex:
-        futs = []
+    direct_offers = []
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+        cand_futs = []
         for q in queries:
-            futs.append(ex.submit(_query_bing, q, country))
-            futs.append(ex.submit(_query_ddg, q))
-            futs.append(ex.submit(_query_yahoo, q))
-        for f in concurrent.futures.as_completed(futs, timeout=14):
+            cand_futs.append(ex.submit(_query_bing_rss, q, country))
+            cand_futs.append(ex.submit(_query_bing_web, q, country))
+            cand_futs.append(ex.submit(_query_ddg_lite, q))
+            cand_futs.append(ex.submit(_query_yahoo, q))
+        direct_futs = [
+            ex.submit(_query_noon_uae, query, country),
+            ex.submit(_query_pricena_uae, query, country),
+        ]
+        for f in concurrent.futures.as_completed(cand_futs, timeout=12):
             try:
                 raw_cands.extend(f.result())
+            except Exception:
+                pass
+        for f in concurrent.futures.as_completed(direct_futs, timeout=10):
+            try:
+                direct_offers.extend(f.result())
             except Exception:
                 pass
 
     seen_url, dom_count, cands = set(), {}, []
     for c in raw_cands:
-        u = (c.get("url") or "").split("#")[0].strip()
+        u = unwrap_redirect_url(c.get("url") or "")
         if not u.startswith(("http://", "https://")) or u in seen_url:
             continue
         dom = extract_domain(u)
@@ -560,7 +749,13 @@ def search_open_web(query, country, serper_key=""):
             break
 
     offers, seen_key = [], set()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+    for o in direct_offers:
+        key = f"{o['domain']}|{round(o['price'])}"
+        if key not in seen_key:
+            seen_key.add(key)
+            offers.append(o)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
         futs = [ex.submit(inspect_candidate, c, country) for c in cands]
         for f in concurrent.futures.as_completed(futs, timeout=14):
             try:
@@ -574,7 +769,7 @@ def search_open_web(query, country, serper_key=""):
                 pass
 
     if not offers:
-        res["warning"] = "لم يتم العثور على أسعار مباشرة حالياً — تأكد من اتصال الإنترنت أو جرّب البحث بالاسم الإنجليزي أو الصق رابط المنتج مباشرة."
+        res["warning"] = f"تم فحص {len(cands)} رابطاً ولم يتم استخراج سعر مباشر — جرّب اسم منتج أدق أو أضف مفتاح Serper.dev المجاني من الإعدادات (2,500 بحث مجاني لنتائج Google Shopping الفورية!)."
     res["offers"] = offers
     res["analysis"] = analyze_offers(query, offers)
     res["durationMs"] = int((time.time() - t0) * 1000)
@@ -818,7 +1013,6 @@ def run_server(port=0, open_browser=True):
         )
         return updated, None
 
-    # Background auto-check daemon thread
     def bg_loop():
         while True:
             mins = max(5, int(store.snapshot()["settings"].get("checkIntervalMinutes") or 60))
@@ -962,7 +1156,7 @@ def run_server(port=0, open_browser=True):
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     actual_port = httpd.server_address[1]
     url = f"http://127.0.0.1:{actual_port}/"
-    print(f"PriceRadar UAE (Python Edition) running at {url}")
+    print(f"PriceRadar UAE v1.3 (Python Edition) running at {url}")
     if open_browser:
         threading.Timer(0.3, lambda: launch_desktop_window(url)).start()
     try:
