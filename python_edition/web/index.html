@@ -35,6 +35,7 @@
       </nav>
 
       <div class="topbar-actions">
+        <div id="serper-pill" class="serper-pill" title="عداد استخدام Serper.dev والكاش الذكي">⚡ 0 / 2,500</div>
         <select id="country-select" class="country-select" aria-label="Country"></select>
         <button id="btn-theme" class="tool-btn" title="تغيير المظهر">☀️</button>
         <button id="btn-lang" class="tool-btn lang-btn">EN</button>
@@ -88,7 +89,7 @@
         <div id="analysis-section" class="analysis-section hidden">
           <div class="kpi-grid">
             <div class="kpi-card kpi-best">
-              <div class="kpi-label" data-i18n="kpi_lowest">🏆 أفضل سعر</div>
+              <div class="kpi-label" data-i18n="kpi_lowest">🏆 أفضل سعر (جديد)</div>
               <div id="kpi-lowest-val" class="kpi-value">—</div>
               <div id="kpi-lowest-sub" class="kpi-sub">—</div>
             </div>
@@ -115,6 +116,8 @@
               <span id="verdict-text"></span>
             </div>
             <div class="verdict-actions">
+              <span id="cache-badge" class="cache-badge hidden">⚡ من الكاش (0 رصيد)</span>
+              <button id="btn-force-live" class="btn-outline btn-sm hidden" data-i18n="btn_force_live">🔄 تحديث حي</button>
               <button id="btn-track-query" class="btn-primary btn-sm" data-i18n="btn_track_product">🔔 تتبّع هذا المنتج</button>
               <a href="/api/export-csv" class="btn-outline btn-sm" download="priceradar_prices.csv" data-i18n="btn_export">📥 تصدير Excel</a>
             </div>
@@ -135,10 +138,16 @@
               <span>–</span>
               <input id="filter-max" type="number" class="input-sm num-in" placeholder="أعلى سعر" />
             </div>
-            <label class="toggle-check">
-              <input id="chk-hide-acc" type="checkbox" checked />
-              <span data-i18n="hide_acc">إخفاء الإكسسوارات (ذكاء اصطناعي)</span>
-            </label>
+            <div class="filter-checks">
+              <label class="toggle-check">
+                <input id="chk-hide-refurb" type="checkbox" checked />
+                <span data-i18n="hide_refurb">♻️ إخفاء المستعمل والمجدّد</span>
+              </label>
+              <label class="toggle-check">
+                <input id="chk-hide-acc" type="checkbox" checked />
+                <span data-i18n="hide_acc">إخفاء الإكسسوارات</span>
+              </label>
+            </div>
           </div>
         </div>
 
@@ -158,7 +167,7 @@
         <div class="section-header">
           <div>
             <h2 data-i18n="tracked_title">المنتجات المتتبَّعة وتحليل الأسعار</h2>
-            <p class="muted" data-i18n="tracked_sub">يتم فحص الأسعار تلقائياً في الخلفية وإرسال إشعار ويندوز فور الوصول للسعر المستهدف</p>
+            <p class="muted" data-i18n="tracked_sub">يتم فحص الأسعار تلقائياً في الخلفية وإرسال تنبيه فوري على تيليجرام فور الوصول للسعر المستهدف</p>
           </div>
           <div class="header-btns">
             <button id="btn-refresh-all" class="btn-primary btn-sm" data-i18n="btn_refresh_all">↻ تحديث كل الأسعار</button>
@@ -199,32 +208,65 @@
             </form>
           </div>
 
-          <!-- Tracker & Engine Settings -->
+          <!-- Tracker, Cache, Serper & Telegram Settings -->
           <div class="panel-box">
-            <h2 data-i18n="engine_settings_title">⚙️ إعدادات التتبع ومحرك البحث</h2>
+            <h2 data-i18n="engine_settings_title">⚙️ إعدادات المحرك والكاش وتيليجرام</h2>
             <form id="settings-form" class="settings-form">
+              <!-- Serper Usage & Smart Cache Box -->
+              <div class="usage-box">
+                <div class="usage-row">
+                  <span data-i18n="serper_stat_lbl">⚡ استهلاك Serper هذا الشهر:</span>
+                  <strong id="set-serper-stat">0 / 2,500</strong>
+                </div>
+                <div class="usage-row">
+                  <span data-i18n="cache_stat_lbl">💾 عمليات وفّرها الكاش الذكي:</span>
+                  <strong id="set-cache-stat" class="txt-green">0</strong>
+                </div>
+                <div class="usage-actions">
+                  <select id="set-cache-mins" class="input-sm">
+                    <option value="15">كاش 15 دقيقة</option>
+                    <option value="30" selected>كاش 30 دقيقة (موصى به)</option>
+                    <option value="60">كاش 60 دقيقة</option>
+                  </select>
+                  <button type="button" id="btn-clear-cache" class="btn-outline btn-sm" data-i18n="btn_clear_cache">🧹 مسح الكاش</button>
+                </div>
+              </div>
+
               <div class="field">
                 <label data-i18n="set_interval">فترة الفحص التلقائي في الخلفية</label>
                 <select id="set-interval" class="input-full">
                   <option value="30">كل 30 دقيقة</option>
                   <option value="60">كل ساعة</option>
-                  <option value="360">كل 6 ساعات</option>
+                  <option value="360">كل 6 ساعات (موصى به)</option>
                   <option value="1440">مرة يومياً</option>
                 </select>
               </div>
 
-              <label class="toggle-check">
-                <input id="set-notify" type="checkbox" checked />
-                <span data-i18n="set_notify">تفعيل إشعارات ويندوز الفورية عند انخفاض السعر</span>
-              </label>
-
               <div class="field">
-                <label data-i18n="set_serper">مفتاح Serper.dev (اختياري — البرنامج يعمل مجاناً 100% بدونه!)</label>
-                <input id="set-serper" type="password" class="input-full" placeholder="اتركه فارغاً لاستخدام المحرك المجاني الشامل" />
-                <small class="muted" data-i18n="set_serper_hint">يعمل البرنامج الآن بالمحرك المجاني المفتوح. وإذا أضفت مفتاح Serper.dev المجاني مستقبلاً (2,500 بحث مجاني) يفعل وضع Google Shopping الفوري مع الصور والتقييمات.</small>
+                <label data-i18n="set_serper">مفتاح Serper.dev (Google Shopping — 2,500 بحث مجاني)</label>
+                <input id="set-serper" type="password" class="input-full" placeholder="أدخل مفتاح Serper.dev هنا" />
               </div>
 
-              <button type="submit" class="btn-primary" data-i18n="btn_save_settings">💾 حفظ الإعدادات</button>
+              <!-- Telegram Alerts Section -->
+              <div class="telegram-box">
+                <h4 data-i18n="tg_title">📲 تنبيهات انخفاض السعر على جوالك (Telegram مجاني)</h4>
+                <label class="toggle-check">
+                  <input id="set-tg-enabled" type="checkbox" />
+                  <span data-i18n="tg_enable">تفعيل إرسال تنبيه فوري إلى تيليجرام عند نزول السعر</span>
+                </label>
+                <div class="field">
+                  <label>Telegram Bot Token</label>
+                  <input id="set-tg-token" type="password" class="input-full" placeholder="مثال: 123456789:AAFxxxxxxx..." />
+                </div>
+                <div class="field">
+                  <label>Telegram Chat ID</label>
+                  <input id="set-tg-chat" type="text" class="input-full" placeholder="مثال: 987654321" />
+                </div>
+                <small class="muted" data-i18n="tg_hint">الطريقة في 30 ثانية: ابحث في تيليجرام عن @BotFather ← أرسل /newbot لنسخ الـ Token، ثم ابحث عن @userinfobot لنسخ رقم Chat ID الخاص بك (واضغط Start في البوت الجديد).</small>
+                <button type="button" id="btn-tg-test" class="btn-outline btn-sm accent-outline" data-i18n="btn_tg_test">📨 إرسال رسالة تجريبية على تيليجرام</button>
+              </div>
+
+              <button type="submit" class="btn-primary" data-i18n="btn_save_settings">💾 حفظ جميع الإعدادات</button>
             </form>
           </div>
         </div>

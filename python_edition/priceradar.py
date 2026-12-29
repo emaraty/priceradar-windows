@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-رادار الأسعار للويندوز — PriceRadar UAE v1.3 (Python Zero-Dependency Edition)
-100% Free Multi-Engine Broad Open-Web UAE Price Discovery + Structured Store Extractor.
+رادار الأسعار للويندوز — PriceRadar UAE v2.0 (Python Zero-Dependency Edition)
+100% Free Multi-Engine Broad Open-Web UAE Price Discovery + Refurbished Guard + Smart Cache + Telegram Alerts.
 Works smoothly under Windows 11 Smart App Control using official Microsoft Store Python.
 """
 
@@ -48,6 +48,18 @@ ACCESSORY_WORDS = [
     "adapter", "strap", "band", "pouch", "sleeve", "sticker", "skin", "stand",
     "holder", "mount", "silicone", "bumper", "glass film", "lens protector",
     "كفر", "غطاء", "حافظة", "واقي شاشة", "شاحن", "كيبل", "سلك", "حامل", "سوار", "ستيكر",
+]
+
+REFURBISHED_WORDS = [
+    "refurbished", "refurb", "renewed", "pre-owned", "preowned", "pre owned",
+    "used", "second hand", "second-hand", "open box", "open-box", "reconditioned",
+    "grade a", "grade b", "grade c", "cpo", "like new", "demo unit", "ex-display",
+    "مجدد", "مجددة", "مجدّد", "مجدّدة", "مستعمل", "مستعملة", "معاد تجديده", "مفتوح العلبة",
+]
+
+REFURBISHED_DOMAINS = [
+    "cartlow.com", "revibe.me", "backmarket.com", "northladder.com",
+    "refurbished.ae", "dubizzle.com", "swappa.com", "gazelle.com",
 ]
 
 KNOWN_STORES = {
@@ -694,6 +706,42 @@ def _query_pricena_uae(query, country):
         return []
 
 
+def is_refurbished_offer(title, store_name="", domain="", extra_flag=False):
+    if extra_flag:
+        return True
+    dom = (domain or "").lower()
+    if any(dom == d or dom.endswith("." + d) for d in REFURBISHED_DOMAINS):
+        return True
+    combined = f"{title or ''} {store_name or ''}".lower()
+    for w in REFURBISHED_WORDS:
+        if w in combined:
+            return True
+    return False
+
+
+def send_telegram_message(bot_token, chat_id, text):
+    token = (bot_token or "").strip()
+    cid = (chat_id or "").strip()
+    if not token or not cid:
+        return False, "يرجى إدخال Bot Token و Chat ID أولاً"
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    payload = json.dumps({
+        "chat_id": cid,
+        "text": text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": False,
+    }).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=10, context=SSL_CTX) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if data.get("ok"):
+                return True, "تم إرسال رسالة تيليجرام بنجاح ✓"
+            return False, str(data.get("description") or "فشل إرسال الرسالة")
+    except Exception as e:
+        return False, f"تعذر الاتصال بتيليجرام: {e}"
+
+
 def _search_serper(query, country, api_key):
     payload = json.dumps({"q": query, "gl": country["code"].lower(), "hl": "en", "num": 24}).encode("utf-8")
     req = urllib.request.Request(
@@ -715,13 +763,17 @@ def _search_serper(query, country, api_key):
         link = it.get("link", "")
         dom = extract_domain(link)
         store = it.get("source") or friendly_store(dom)
-        offers.append(build_offer(it.get("title", ""), p, c, dom, store, link, it.get("imageUrl", ""), it.get("rating", 0), "serper_shopping", country))
+        title = it.get("title", "")
+        o = build_offer(title, p, c, dom, store, link, it.get("imageUrl", ""), it.get("rating", 0), "serper_shopping", country)
+        extra_refurb = bool(it.get("secondHand")) or "used" in str(it.get("condition") or "").lower() or "refurb" in str(it.get("condition") or "").lower()
+        o["isRefurbished"] = is_refurbished_offer(title, store, dom, extra_refurb)
+        offers.append(o)
     return offers
 
 
 def analyze_offers(query, offers):
     an = {
-        "offerCount": len(offers), "coreOfferCount": 0, "accessoryCount": 0,
+        "offerCount": len(offers), "coreOfferCount": 0, "accessoryCount": 0, "refurbishedCount": 0,
         "lowestPrice": 0.0, "highestPrice": 0.0, "averagePrice": 0.0,
         "medianPrice": 0.0, "potentialSaving": 0.0, "spreadPct": 0.0,
         "buySignal": "unknown", "signalReasonAr": "", "signalReasonEn": "",
@@ -732,12 +784,15 @@ def analyze_offers(query, offers):
 
     ql = query.lower()
     wants_acc = any(w in ql for w in ACCESSORY_WORDS)
+    wants_refurb = any(w in ql for w in REFURBISHED_WORDS)
     offers.sort(key=lambda x: x["price"])
     prices = [o["price"] for o in offers]
     upper = prices[len(prices) // 3:] if len(prices) >= 4 else prices
     upper_med = upper[len(upper) // 2]
 
     core_prices = []
+    acc_count = 0
+    refurb_count = 0
     for o in offers:
         tl = o["title"].lower()
         is_acc = False
@@ -747,9 +802,22 @@ def analyze_offers(query, offers):
             elif len(offers) >= 4 and o["price"] < upper_med * 0.28:
                 is_acc = True
         o["isAccessory"] = is_acc
-        if not is_acc:
+
+        is_ref = is_refurbished_offer(o["title"], o.get("store", ""), o.get("domain", ""), bool(o.get("isRefurbished")))
+        o["isRefurbished"] = is_ref
+
+        if is_acc:
+            acc_count += 1
+        elif is_ref and not wants_refurb:
+            refurb_count += 1
+        else:
             core_prices.append(o["price"])
 
+    # Fallback if every single offer was refurbished or accessory
+    if not core_prices:
+        for o in offers:
+            if not o["isAccessory"]:
+                core_prices.append(o["price"])
     if not core_prices:
         for o in offers:
             o["isAccessory"] = False
@@ -761,7 +829,8 @@ def analyze_offers(query, offers):
     low, high = core_prices[0], core_prices[-1]
 
     an["coreOfferCount"] = len(core_prices)
-    an["accessoryCount"] = len(offers) - len(core_prices)
+    an["accessoryCount"] = acc_count
+    an["refurbishedCount"] = refurb_count
     an["lowestPrice"] = round(low, 2)
     an["highestPrice"] = round(high, 2)
     an["averagePrice"] = round(avg, 2)
@@ -772,7 +841,8 @@ def analyze_offers(query, offers):
     best_done = False
     for o in offers:
         o["diffVsAvgPct"] = round(((o["price"] - avg) / avg) * 100, 1) if avg > 0 else 0.0
-        if not o["isAccessory"] and not best_done:
+        eligible_best = (not o["isAccessory"]) and (wants_refurb or not o["isRefurbished"])
+        if eligible_best and not best_done:
             o["isBestPrice"] = True
             best_done = True
             an["bestStore"] = o["store"]
@@ -780,11 +850,16 @@ def analyze_offers(query, offers):
         else:
             o["isBestPrice"] = False
 
+    if not best_done and offers:
+        offers[0]["isBestPrice"] = True
+        an["bestStore"] = offers[0]["store"]
+        an["bestUrl"] = offers[0]["url"]
+
     saving_pct = ((avg - low) / avg) * 100 if avg > 0 else 0.0
     if saving_pct >= 10:
         an["buySignal"] = "great"
-        an["signalReasonAr"] = f"فرصة شراء ممتازة! أرخص متجر ({an['bestStore']}) أقل من متوسط السوق بـ {saving_pct:.1f}%"
-        an["signalReasonEn"] = f"Great deal! Best store ({an['bestStore']}) is {saving_pct:.1f}% below market average"
+        an["signalReasonAr"] = f"فرصة شراء ممتازة (جديد)! أرخص متجر ({an['bestStore']}) أقل من متوسط السوق بـ {saving_pct:.1f}%"
+        an["signalReasonEn"] = f"Great deal (New)! Best store ({an['bestStore']}) is {saving_pct:.1f}% below market average"
     elif saving_pct >= 3:
         an["buySignal"] = "fair"
         an["signalReasonAr"] = f"سعر عادل ومناسب — يمكنك الشراء من {an['bestStore']} أو تتبّع السعر لانتظار عرض أقوى"
@@ -796,13 +871,13 @@ def analyze_offers(query, offers):
     return an
 
 
-def search_open_web(query, country, serper_key=""):
+def search_open_web(query, country, serper_key="", on_serper_call=None):
     t0 = time.time()
     query = (query or "").strip()
     res = {
         "query": query, "country": country, "mode": "free_open_web",
         "offers": [], "analysis": analyze_offers(query, []),
-        "durationMs": 0, "searchedAt": now_iso(),
+        "durationMs": 0, "fromCache": False, "cacheAgeSec": 0, "searchedAt": now_iso(),
     }
     if not query:
         res["warning"] = "يرجى كتابة اسم منتج للبحث"
@@ -811,6 +886,8 @@ def search_open_web(query, country, serper_key=""):
     if serper_key:
         try:
             offers = _search_serper(query, country, serper_key)
+            if on_serper_call:
+                on_serper_call()
             if offers:
                 res["mode"] = "serper_shopping"
                 res["offers"] = offers
@@ -861,7 +938,6 @@ def search_open_web(query, country, serper_key=""):
         dom = extract_domain(u)
         if not dom or is_blocked(dom) or dom_count.get(dom, 0) >= 2:
             continue
-        # Only crawl candidate pages whose title matches the searched product!
         if c.get("title") and not is_relevant_offer(query, c["title"], u, strict_variant=False):
             continue
         seen_url.add(u)
@@ -893,7 +969,6 @@ def search_open_web(query, country, serper_key=""):
             except Exception:
                 pass
 
-    # Prefer strict variant matches (e.g. "iPhone 16 Pro" excludes "Pro Max") when >= 2 strict matches exist
     strict_offers = [o for o in raw_offers if is_relevant_offer(query, o["title"], o["url"], strict_variant=True)]
     offers = strict_offers if len(strict_offers) >= 2 else raw_offers
 
@@ -905,16 +980,27 @@ def search_open_web(query, country, serper_key=""):
     return res
 
 
+CACHE_TTL_SEC = 1800  # 30 minutes Smart Cache!
+
+
 class LocalStore:
     def __init__(self, path):
         self.path = Path(path)
         self.lock = threading.RLock()
+        cur_month = datetime.now().strftime("%Y-%m")
         self.db = {
             "settings": {
                 "defaultCountry": "AE", "lang": "ar", "theme": "dark",
-                "checkIntervalMinutes": 60, "notificationsEnabled": True,
-                "serperApiKey": "", "countries": default_countries(),
+                "checkIntervalMinutes": 360, "notificationsEnabled": True,
+                "serperApiKey": "",
+                "telegramEnabled": False, "telegramBotToken": "", "telegramChatId": "",
+                "cacheMinutes": 30,
+                "countries": default_countries(),
             },
+            "serperUsage": {
+                "month": cur_month, "monthCount": 0, "totalCount": 0, "freeLimit": 2500, "cacheHits": 0,
+            },
+            "searchCache": {},
             "tracked": [],
             "recent": [],
         }
@@ -925,9 +1011,23 @@ class LocalStore:
             try:
                 loaded = json.loads(self.path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
-                    self.db.update(loaded)
+                    if isinstance(loaded.get("settings"), dict):
+                        self.db["settings"].update(loaded["settings"])
                     if not self.db["settings"].get("countries"):
                         self.db["settings"]["countries"] = default_countries()
+                    if isinstance(loaded.get("serperUsage"), dict):
+                        self.db["serperUsage"].update(loaded["serperUsage"])
+                    if isinstance(loaded.get("searchCache"), dict):
+                        self.db["searchCache"] = loaded["searchCache"]
+                    if isinstance(loaded.get("tracked"), list):
+                        self.db["tracked"] = loaded["tracked"]
+                    if isinstance(loaded.get("recent"), list):
+                        self.db["recent"] = loaded["recent"]
+                    # Reset monthly counter if month rolled over
+                    cur_month = datetime.now().strftime("%Y-%m")
+                    if self.db["serperUsage"].get("month") != cur_month:
+                        self.db["serperUsage"]["month"] = cur_month
+                        self.db["serperUsage"]["monthCount"] = 0
             except Exception:
                 pass
 
@@ -938,7 +1038,11 @@ class LocalStore:
 
     def snapshot(self):
         with self.lock:
-            return json.loads(json.dumps(self.db))
+            snap = json.loads(json.dumps(self.db))
+            # Don't bloat /api/state payload with full cached search responses; send cacheCount only
+            snap["cacheCount"] = len(snap.get("searchCache") or {})
+            snap.pop("searchCache", None)
+            return snap
 
     def get_country(self, code):
         with self.lock:
@@ -951,13 +1055,68 @@ class LocalStore:
     def update_settings(self, nxt):
         with self.lock:
             s = self.db["settings"]
-            for k in ("defaultCountry", "lang", "theme", "checkIntervalMinutes", "notificationsEnabled", "serperApiKey"):
+            for k in (
+                "defaultCountry", "lang", "theme", "checkIntervalMinutes", "notificationsEnabled",
+                "serperApiKey", "telegramEnabled", "telegramBotToken", "telegramChatId", "cacheMinutes",
+            ):
                 if k in nxt:
                     s[k] = nxt[k]
             if nxt.get("countries"):
                 s["countries"] = nxt["countries"]
             self._save()
             return dict(s)
+
+    def increment_serper_usage(self):
+        with self.lock:
+            cur_month = datetime.now().strftime("%Y-%m")
+            u = self.db["serperUsage"]
+            if u.get("month") != cur_month:
+                u["month"] = cur_month
+                u["monthCount"] = 0
+            u["monthCount"] = int(u.get("monthCount") or 0) + 1
+            u["totalCount"] = int(u.get("totalCount") or 0) + 1
+            self._save()
+            return dict(u)
+
+    def _cache_key(self, query, country_code, has_serper):
+        mode = "serper" if has_serper else "free"
+        return f"{normalize_match_text(query)}|{country_code.upper()}|{mode}"
+
+    def get_cached_search(self, query, country_code, has_serper):
+        with self.lock:
+            key = self._cache_key(query, country_code, has_serper)
+            entry = (self.db.get("searchCache") or {}).get(key)
+            if not entry:
+                return None
+            ttl = max(60, int(self.db["settings"].get("cacheMinutes") or 30) * 60)
+            age = time.time() - float(entry.get("ts") or 0)
+            if age > ttl:
+                self.db["searchCache"].pop(key, None)
+                return None
+            self.db["serperUsage"]["cacheHits"] = int(self.db["serperUsage"].get("cacheHits") or 0) + 1
+            self._save()
+            res = json.loads(json.dumps(entry["response"]))
+            res["fromCache"] = True
+            res["cacheAgeSec"] = int(age)
+            res["durationMs"] = 2
+            return res
+
+    def set_cached_search(self, query, country_code, has_serper, response):
+        with self.lock:
+            cache = self.db.setdefault("searchCache", {})
+            key = self._cache_key(query, country_code, has_serper)
+            cache[key] = {"ts": time.time(), "response": response}
+            # Trim oldest entries if > 30
+            if len(cache) > 30:
+                oldest = sorted(cache.items(), key=lambda kv: kv[1].get("ts", 0))[:len(cache) - 30]
+                for k, _ in oldest:
+                    cache.pop(k, None)
+            self._save()
+
+    def clear_cache(self):
+        with self.lock:
+            self.db["searchCache"] = {}
+            self._save()
 
     def add_or_toggle_country(self, c):
         with self.lock:
@@ -1116,21 +1275,47 @@ def run_server(port=0, open_browser=True):
     last_offers_lock = threading.Lock()
     last_offers = []
 
+    def maybe_notify_telegram(item, prev_triggered, prev_price):
+        snap = store.snapshot()
+        s = snap["settings"]
+        if not s.get("telegramEnabled"):
+            return
+        if not item or not item.get("alertTriggered"):
+            return
+        # Send if newly reached target OR dropped further below previous alerted price
+        cur_p = float(item.get("currentPrice") or 0)
+        if prev_triggered and prev_price > 0 and cur_p >= prev_price:
+            return
+        msg = (
+            f"🔥 <b>انخفاض سعر — رادار الأسعار (PriceRadar)</b>\n\n"
+            f"📦 <b>المنتج:</b> {html.escape(item.get('title', ''))}\n"
+            f"💰 <b>السعر الجديد:</b> {cur_p:,.2f} {item.get('currency', 'AED')}\n"
+            f"🎯 <b>السعر المستهدف:</b> {float(item.get('targetPrice') or 0):,.2f} {item.get('currency', 'AED')}\n"
+            f"🏪 <b>المتجر:</b> {html.escape(item.get('bestStore', ''))}\n"
+            f"🔗 <a href=\"{item.get('bestUrl', '')}\">فتح العرض في المتجر</a>"
+        )
+        send_telegram_message(s.get("telegramBotToken", ""), s.get("telegramChatId", ""), msg)
+
     def refresh_one(tid):
         snap = store.snapshot()
         item = next((t for t in snap["tracked"] if t["id"] == tid), None)
         if not item:
             return None, "not found"
+        prev_triggered = bool(item.get("alertTriggered"))
+        prev_price = float(item.get("currentPrice") or 0)
         country = store.get_country(item.get("countryCode", "AE"))
         if item.get("trackMode") == "url" and item.get("directUrl"):
             o = inspect_candidate({"url": item["directUrl"], "title": item["title"]}, country)
             if not o:
                 return item, "لم نتمكن من تحديث السعر من هذا الرابط حالياً"
             updated = store.record_point(tid, o["price"], o["price"], o["store"], o["url"], o["image"])
+            maybe_notify_telegram(updated, prev_triggered, prev_price)
             return updated, None
-        res = search_open_web(item["query"], country, snap["settings"].get("serperApiKey", ""))
+        skey = snap["settings"].get("serperApiKey", "").strip()
+        res = search_open_web(item["query"], country, skey, on_serper_call=store.increment_serper_usage)
         if not res["offers"] or res["analysis"]["lowestPrice"] <= 0:
             return item, "لم يتم العثور على تحديث سعر حالياً"
+        store.set_cached_search(item["query"], country["code"], bool(skey), res)
         best_img = next((o["image"] for o in res["offers"] if o.get("isBestPrice") and o.get("image")), "")
         updated = store.record_point(
             tid,
@@ -1140,11 +1325,12 @@ def run_server(port=0, open_browser=True):
             res["analysis"]["bestUrl"],
             best_img,
         )
+        maybe_notify_telegram(updated, prev_triggered, prev_price)
         return updated, None
 
     def bg_loop():
         while True:
-            mins = max(5, int(store.snapshot()["settings"].get("checkIntervalMinutes") or 60))
+            mins = max(5, int(store.snapshot()["settings"].get("checkIntervalMinutes") or 360))
             time.sleep(mins * 60)
             for it in store.snapshot()["tracked"]:
                 try:
@@ -1186,8 +1372,18 @@ def run_server(port=0, open_browser=True):
                 qs = urllib.parse.parse_qs(parsed.query)
                 q = (qs.get("q") or [""])[0]
                 cc = (qs.get("country") or [store.snapshot()["settings"]["defaultCountry"]])[0]
+                nocache = (qs.get("nocache") or ["0"])[0] == "1"
                 country = store.get_country(cc)
-                res = search_open_web(q, country, store.snapshot()["settings"].get("serperApiKey", ""))
+                skey = store.snapshot()["settings"].get("serperApiKey", "").strip()
+
+                res = None
+                if not nocache and q.strip():
+                    res = store.get_cached_search(q, country["code"], bool(skey))
+                if res is None:
+                    res = search_open_web(q, country, skey, on_serper_call=store.increment_serper_usage)
+                    if res["offers"]:
+                        store.set_cached_search(q, country["code"], bool(skey), res)
+
                 with last_offers_lock:
                     last_offers = res["offers"]
                 if res["offers"]:
@@ -1205,9 +1401,10 @@ def run_server(port=0, open_browser=True):
                 buf = io.StringIO()
                 buf.write("\ufeff")
                 w = csv.writer(buf)
-                w.writerow(["Store", "Title", "Price", "Currency", "VsAverage%", "Accessory", "Rating", "URL"])
+                w.writerow(["Store", "Title", "Price", "Currency", "VsAverage%", "Condition", "Accessory", "Rating", "URL"])
                 for o in copy_offers:
-                    w.writerow([o["store"], o["title"], f"{o['price']:.2f}", o["currency"], f"{o['diffVsAvgPct']:.1f}%", o["isAccessory"], o["rating"], o["url"]])
+                    cond = "Refurbished/Used" if o.get("isRefurbished") else "New"
+                    w.writerow([o["store"], o["title"], f"{o['price']:.2f}", o["currency"], f"{o['diffVsAvgPct']:.1f}%", cond, o["isAccessory"], o["rating"], o["url"]])
                 raw = buf.getvalue().encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/csv; charset=utf-8")
@@ -1226,6 +1423,19 @@ def run_server(port=0, open_browser=True):
                 return self._send_json(store.update_settings(body))
             if parsed.path == "/api/countries":
                 return self._send_json({"countries": store.add_or_toggle_country(body)})
+            if parsed.path == "/api/cache/clear":
+                store.clear_cache()
+                return self._send_json({"ok": True})
+            if parsed.path == "/api/telegram/test":
+                snap = store.snapshot()["settings"]
+                tok = (body.get("telegramBotToken") or snap.get("telegramBotToken") or "").strip()
+                cid = (body.get("telegramChatId") or snap.get("telegramChatId") or "").strip()
+                ok, msg = send_telegram_message(
+                    tok,
+                    cid,
+                    "✅ <b>تم ربط رادار الأسعار (PriceRadar UAE) بنجاح!</b>\n\nسيصلك تنبيه فوري هنا بمجرد انخفاض سعر أي منتج تتابعه تحت السعر المستهدف 🔔📉",
+                )
+                return self._send_json({"ok": ok, "message": msg})
             if parsed.path == "/api/inspect-url":
                 country = store.get_country(body.get("country") or store.snapshot()["settings"]["defaultCountry"])
                 o = inspect_candidate({"url": (body.get("url") or "").strip(), "title": ""}, country)
@@ -1246,6 +1456,7 @@ def run_server(port=0, open_browser=True):
                 country = store.get_country("AE")
                 now = now_iso()
                 demo_offers = [
+                    {"id": "d0", "title": "Apple iPhone 16 Pro 256GB (Refurbished Grade A)", "price": 3499, "currency": "AED", "store": "Cartlow UAE", "domain": "cartlow.com", "url": "https://www.cartlow.com/uae/en", "image": "", "rating": 4.4, "source": "demo", "isRefurbished": True, "fetchedAt": now},
                     {"id": "d1", "title": "Apple iPhone 16 Pro 256GB Desert Titanium (UAE)", "price": 4149, "currency": "AED", "store": "Noon UAE", "domain": "noon.com", "url": "https://www.noon.com/uae-en/", "image": "", "rating": 4.8, "source": "demo", "fetchedAt": now},
                     {"id": "d2", "title": "Apple iPhone 16 Pro 256GB — Official UAE Warranty", "price": 4299, "currency": "AED", "store": "Amazon.ae", "domain": "amazon.ae", "url": "https://www.amazon.ae/", "image": "", "rating": 4.7, "source": "demo", "fetchedAt": now},
                     {"id": "d3", "title": "Apple iPhone 16 Pro 256GB 5G Smartphone", "price": 4499, "currency": "AED", "store": "Sharaf DG", "domain": "uae.sharafdg.com", "url": "https://uae.sharafdg.com/", "image": "", "rating": 4.6, "source": "demo", "fetchedAt": now},
@@ -1259,7 +1470,7 @@ def run_server(port=0, open_browser=True):
                     last_offers = demo_offers
                 return self._send_json({
                     "tracked": tracked,
-                    "search": {"query": "iPhone 16 Pro 256GB", "country": country, "mode": "demo_preview", "offers": demo_offers, "analysis": an, "durationMs": 28, "searchedAt": now},
+                    "search": {"query": "iPhone 16 Pro 256GB", "country": country, "mode": "demo_preview", "fromCache": False, "offers": demo_offers, "analysis": an, "durationMs": 28, "searchedAt": now},
                 })
             self.send_error(404)
 
@@ -1285,7 +1496,7 @@ def run_server(port=0, open_browser=True):
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     actual_port = httpd.server_address[1]
     url = f"http://127.0.0.1:{actual_port}/"
-    print(f"PriceRadar UAE v1.3 (Python Edition) running at {url}")
+    print(f"PriceRadar UAE v2.0 (Python Edition) running at {url}")
     if open_browser:
         threading.Timer(0.3, lambda: launch_desktop_window(url)).start()
     try:

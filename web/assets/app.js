@@ -12,21 +12,33 @@ const I18N = {
     btn_direct_url: '🔗 تتبع رابط مباشر',
     btn_demo: '✨ معاينة تجريبية',
     searching_msg: 'جاري البحث العام في المتاجر واستخراج وتحليل الأسعار...',
-    kpi_lowest: '🏆 أفضل سعر',
+    kpi_lowest: '🏆 أفضل سعر (جديد)',
     kpi_avg: '📊 متوسط السوق',
     kpi_high: '📈 أعلى سعر',
     kpi_stores: '🏪 المتاجر والعروض',
     btn_track_product: '🔔 تتبّع هذا المنتج',
     btn_export: '📥 تصدير Excel',
+    btn_force_live: '🔄 تحديث حي',
     sort_label: 'ترتيب:',
     sort_low: 'الأرخص أولاً',
     sort_high: 'الأغلى أولاً',
     sort_rating: 'الأعلى تقييماً',
-    hide_acc: 'إخفاء الإكسسوارات (ذكاء اصطناعي)',
+    hide_refurb: '♻️ إخفاء المستعمل والمجدّد',
+    hide_acc: 'إخفاء الإكسسوارات',
+    refurb_badge: '♻️ مجدّد / مستعمل',
+    cache_hit_lbl: '⚡ من الكاش (0 رصيد)',
+    serper_stat_lbl: '⚡ استهلاك Serper هذا الشهر:',
+    cache_stat_lbl: '💾 عمليات وفّرها الكاش الذكي:',
+    btn_clear_cache: '🧹 مسح الكاش',
+    cache_cleared_toast: 'تم مسح الكاش المحلي بنجاح 🧹',
+    tg_title: '📲 تنبيهات انخفاض السعر على جوالك (Telegram مجاني)',
+    tg_enable: 'تفعيل إرسال تنبيه فوري إلى تيليجرام عند نزول السعر',
+    tg_hint: 'الطريقة في 30 ثانية: ابحث في تيليجرام عن @BotFather ← أرسل /newbot لنسخ الـ Token، ثم ابحث عن @userinfobot لنسخ رقم Chat ID (واضغط Start في البوت الجديد).',
+    btn_tg_test: '📨 إرسال رسالة تجريبية على تيليجرام',
     welcome_title: 'ابحث عن أي منتج وقارن أسعاره في ثوانٍ',
     welcome_desc: 'يبحث رادار الأسعار تلقائياً في المتاجر المفتوحة عبر الويب (بدون التقيّد بمواقع محددة)، يعرض النتائج على شكل بطاقات مرتبة، يحلل متوسط السوق، ويتتبّع انخفاض الأسعار لك!',
     tracked_title: 'المنتجات المتتبَّعة وتحليل الأسعار',
-    tracked_sub: 'يتم فحص الأسعار تلقائياً في الخلفية وإرسال إشعار ويندوز فور الوصول للسعر المستهدف',
+    tracked_sub: 'يتم فحص الأسعار تلقائياً في الخلفية وإرسال تنبيه فوري على تيليجرام فور الوصول للسعر المستهدف',
     btn_refresh_all: '↻ تحديث كل الأسعار',
     no_tracked_title: 'لا توجد منتجات تحت التتبع حالياً',
     no_tracked_desc: 'ابحث عن أي منتج واضغط "تتبع السعر" أو الصق رابط منتج مباشر لبدء تسجيل تاريخ الأسعار وتحليلها.',
@@ -34,12 +46,12 @@ const I18N = {
     countries_desc: 'فعّل أي دولة إضافية لتظهر فوراً في قائمة البحث، أو أضف دولة مخصصة بالعملة وسعر الصرف.',
     add_custom_country: '➕ إضافة دولة مخصصة',
     btn_add_country: 'إضافة وتفعيل الدولة',
-    engine_settings_title: '⚙️ إعدادات التتبع ومحرك البحث',
+    engine_settings_title: '⚙️ إعدادات المحرك والكاش وتيليجرام',
     set_interval: 'فترة الفحص التلقائي في الخلفية',
     set_notify: 'تفعيل إشعارات ويندوز الفورية عند انخفاض السعر',
-    set_serper: 'مفتاح Serper.dev (اختياري — البرنامج يعمل مجاناً 100% بدونه!)',
+    set_serper: 'مفتاح Serper.dev (Google Shopping — 2,500 بحث مجاني)',
     set_serper_hint: 'يعمل البرنامج الآن بالمحرك المجاني المفتوح. وإذا أضفت مفتاح Serper.dev المجاني مستقبلاً (2,500 بحث مجاني) يفعل وضع Google Shopping الفوري.',
-    btn_save_settings: '💾 حفظ الإعدادات',
+    btn_save_settings: '💾 حفظ جميع الإعدادات',
     modal_track_title: '🔔 إضافة إلى تتبّع الأسعار',
     lbl_prod_name: 'اسم المنتج',
     lbl_target_price: 'السعر المستهدف للتنبيه (اختياري)',
@@ -85,21 +97,33 @@ const I18N = {
     btn_direct_url: '🔗 Track Direct URL',
     btn_demo: '✨ Load Demo',
     searching_msg: 'Searching open web stores, extracting & analyzing prices...',
-    kpi_lowest: '🏆 Best Price',
+    kpi_lowest: '🏆 Best Price (New)',
     kpi_avg: '📊 Market Avg',
     kpi_high: '📈 Highest Price',
     kpi_stores: '🏪 Stores Found',
     btn_track_product: '🔔 Track Product',
     btn_export: '📥 Export Excel',
+    btn_force_live: '🔄 Live Refresh',
     sort_label: 'Sort:',
     sort_low: 'Lowest First',
     sort_high: 'Highest First',
     sort_rating: 'Top Rated',
-    hide_acc: 'Hide Accessories (Smart Filter)',
+    hide_refurb: '♻️ Hide Refurbished / Used',
+    hide_acc: 'Hide Accessories',
+    refurb_badge: '♻️ Refurbished / Used',
+    cache_hit_lbl: '⚡ Cached (0 credits)',
+    serper_stat_lbl: '⚡ Serper Usage This Month:',
+    cache_stat_lbl: '💾 Searches Saved by Cache:',
+    btn_clear_cache: '🧹 Clear Cache',
+    cache_cleared_toast: 'Local search cache cleared 🧹',
+    tg_title: '📲 Mobile Price-Drop Alerts (Free Telegram Bot)',
+    tg_enable: 'Send instant Telegram alert when tracked price drops',
+    tg_hint: '30-sec setup: Message @BotFather with /newbot to get Bot Token, then message @userinfobot for your Chat ID (and click Start on your new bot).',
+    btn_tg_test: '📨 Send Test Telegram Message',
     welcome_title: 'Search Any Product & Compare Prices in Seconds',
     welcome_desc: 'PriceRadar discovers prices across open web stores automatically (not locked to specific sites), shows clean cards, analyzes market averages, and tracks drops!',
     tracked_title: 'Tracked Products & Price Analytics',
-    tracked_sub: 'Auto-checks prices in the background and sends Windows notifications on drops',
+    tracked_sub: 'Auto-checks prices in the background and sends Telegram alerts when target price is reached',
     btn_refresh_all: '↻ Refresh All',
     no_tracked_title: 'No Tracked Products Yet',
     no_tracked_desc: 'Search any product and click Track, or paste a direct store link to start recording price history.',
@@ -107,12 +131,12 @@ const I18N = {
     countries_desc: 'Enable more countries anytime or add a custom country with its currency and exchange rate.',
     add_custom_country: '➕ Add Custom Country',
     btn_add_country: 'Add & Enable Country',
-    engine_settings_title: '⚙️ Tracker & Search Engine Settings',
+    engine_settings_title: '⚙️ Engine, Smart Cache & Telegram',
     set_interval: 'Background Auto-Check Interval',
     set_notify: 'Enable Windows Desktop Drop Notifications',
-    set_serper: 'Serper.dev Key (Optional — Free Engine Works Out-of-the-Box!)',
-    set_serper_hint: 'App runs 100% free with open-web search. Adding a free Serper.dev key later enables Google Shopping turbo mode.',
-    btn_save_settings: '💾 Save Settings',
+    set_serper: 'Serper.dev Key (Google Shopping — 2,500 Free)',
+    set_serper_hint: 'App runs 100% free with open-web search. Adding a free Serper.dev key enables Google Shopping turbo mode.',
+    btn_save_settings: '💾 Save All Settings',
     modal_track_title: '🔔 Add to Price Tracker',
     lbl_prod_name: 'Product Name',
     lbl_target_price: 'Alert Target Price (Optional)',
@@ -185,6 +209,39 @@ async function api(path, opts = {}) {
   return res.json();
 }
 
+function updateUsageUI() {
+  const u = state.db?.serperUsage || {};
+  const s = state.db?.settings || {};
+  const monthCount = Number(u.monthCount || 0);
+  const freeLimit = Number(u.freeLimit || 2500);
+  const cacheHits = Number(u.cacheHits || 0);
+  const cacheCount = Number(state.db?.cacheCount || 0);
+  const hasKey = !!(s.serperApiKey || '').trim();
+
+  const pill = document.getElementById('serper-pill');
+  if (pill) {
+    if (hasKey || monthCount > 0) {
+      pill.textContent = `⚡ ${monthCount.toLocaleString()} / ${freeLimit.toLocaleString()}`;
+    } else {
+      pill.textContent = lang() === 'ar' ? '🌐 مجاني' : '🌐 Free';
+    }
+    pill.title =
+      lang() === 'ar'
+        ? `استهلاك Serper هذا الشهر: ${monthCount}/${freeLimit} • وفّر الكاش: ${cacheHits} بحث (${cacheCount} محفوظ)`
+        : `Serper usage this month: ${monthCount}/${freeLimit} • Saved by cache: ${cacheHits} (${cacheCount} cached)`;
+  }
+
+  const statSerper = document.getElementById('set-serper-stat');
+  if (statSerper) {
+    statSerper.textContent = `${monthCount.toLocaleString()} / ${freeLimit.toLocaleString()}`;
+  }
+  const statCache = document.getElementById('set-cache-stat');
+  if (statCache) {
+    statCache.textContent =
+      lang() === 'ar' ? `${cacheHits} (${cacheCount} محفوظ)` : `${cacheHits} (${cacheCount} cached)`;
+  }
+}
+
 function applyThemeAndLang() {
   const l = lang();
   const th = state.db?.settings?.theme || 'dark';
@@ -200,6 +257,7 @@ function applyThemeAndLang() {
     if (key) el.textContent = t(key);
   });
 
+  updateUsageUI();
   renderCountrySelect();
   renderCountriesSettings();
   renderRecentSearches();
@@ -244,7 +302,7 @@ function renderRecentSearches() {
   });
 }
 
-async function runSearch(query, countryCode = state.activeCountry) {
+async function runSearch(query, countryCode = state.activeCountry, forceLive = false) {
   query = (query || '').trim();
   if (!query) return;
   document.getElementById('search-input').value = query;
@@ -255,11 +313,13 @@ async function runSearch(query, countryCode = state.activeCountry) {
   document.getElementById('search-loading').classList.remove('hidden');
 
   try {
-    const data = await api(`/api/search?q=${encodeURIComponent(query)}&country=${encodeURIComponent(countryCode)}`);
+    const extra = forceLive ? '&nocache=1' : '';
+    const data = await api(`/api/search?q=${encodeURIComponent(query)}&country=${encodeURIComponent(countryCode)}${extra}`);
     state.lastSearch = data;
     document.getElementById('search-loading').classList.add('hidden');
     renderSearchResults(data);
     await loadState(false);
+    updateUsageUI();
     renderRecentSearches();
   } catch (e) {
     document.getElementById('search-loading').classList.add('hidden');
@@ -307,12 +367,15 @@ function renderSearchResults(res) {
     lang() === 'ar' ? `تفاوت الأسعار: ${an.spreadPct}%` : `Spread: ${an.spreadPct}%`;
 
   document.getElementById('kpi-stores-val').textContent = `${an.coreOfferCount}`;
+  const subParts = [];
+  if (an.refurbishedCount > 0) {
+    subParts.push(lang() === 'ar' ? `+ ${an.refurbishedCount} مجدّد/مستعمل` : `+ ${an.refurbishedCount} refurb/used`);
+  }
+  if (an.accessoryCount > 0) {
+    subParts.push(lang() === 'ar' ? `+ ${an.accessoryCount} إكسسوار` : `+ ${an.accessoryCount} accessories`);
+  }
   document.getElementById('kpi-stores-sub').textContent =
-    an.accessoryCount > 0
-      ? lang() === 'ar'
-        ? `+ ${an.accessoryCount} إكسسوارات مفلترة`
-        : `+ ${an.accessoryCount} accessories filtered`
-      : `${res.durationMs || 0} ms`;
+    subParts.length > 0 ? subParts.join(' • ') : `${res.durationMs || 0} ms`;
 
   const vbar = document.getElementById('verdict-bar');
   vbar.className = `verdict-bar ${an.buySignal}`;
@@ -320,6 +383,19 @@ function renderSearchResults(res) {
     an.buySignal === 'great' ? '🟢' : an.buySignal === 'fair' ? '🟡' : '🔴';
   document.getElementById('verdict-text').textContent =
     lang() === 'ar' ? an.signalReasonAr : an.signalReasonEn;
+
+  const cacheBadge = document.getElementById('cache-badge');
+  const forceBtn = document.getElementById('btn-force-live');
+  if (res.fromCache) {
+    const minsAgo = Math.floor((res.cacheAgeSec || 0) / 60);
+    cacheBadge.textContent =
+      minsAgo > 0 ? `${t('cache_hit_lbl')} • ${minsAgo}m` : t('cache_hit_lbl');
+    cacheBadge.classList.remove('hidden');
+    forceBtn.classList.remove('hidden');
+  } else {
+    cacheBadge.classList.add('hidden');
+    forceBtn.classList.add('hidden');
+  }
 
   renderFilteredCards();
 }
@@ -330,12 +406,14 @@ function renderFilteredCards() {
   const grid = document.getElementById('cards-grid');
   grid.innerHTML = '';
 
+  const hideRefurb = document.getElementById('chk-hide-refurb').checked;
   const hideAcc = document.getElementById('chk-hide-acc').checked;
   const minP = parseFloat(document.getElementById('filter-min').value) || 0;
   const maxP = parseFloat(document.getElementById('filter-max').value) || Infinity;
   const sortMode = document.getElementById('sort-select').value;
 
   let list = res.offers.filter((o) => {
+    if (hideRefurb && o.isRefurbished) return false;
     if (hideAcc && o.isAccessory) return false;
     if (o.price < minP || o.price > maxP) return false;
     return true;
@@ -347,7 +425,7 @@ function renderFilteredCards() {
 
   for (const o of list) {
     const card = document.createElement('div');
-    card.className = `price-card ${o.isBestPrice ? 'best-card' : ''} ${o.isAccessory ? 'acc-card' : ''}`;
+    card.className = `price-card ${o.isBestPrice ? 'best-card' : ''} ${o.isRefurbished ? 'refurb-card' : ''} ${o.isAccessory ? 'acc-card' : ''}`;
 
     const diffVal = o.diffVsAvgPct || 0;
     const diffClass = diffVal <= -2 ? 'diff-good' : diffVal >= 4 ? 'diff-bad' : 'diff-neutral';
@@ -363,8 +441,14 @@ function renderFilteredCards() {
       ? `<img src="${o.image}" alt="" onerror="this.outerHTML='<div class=store-monogram>${initials}</div>'" />`
       : `<div class="store-monogram">${initials}</div>`;
 
+    const ribbonHTML = o.isRefurbished
+      ? `<div class="refurb-ribbon">${t('refurb_badge')}</div>`
+      : o.isBestPrice
+        ? `<div class="best-ribbon">${t('best_badge')}</div>`
+        : '';
+
     card.innerHTML = `
-      ${o.isBestPrice ? `<div class="best-ribbon">${t('best_badge')}</div>` : ''}
+      ${ribbonHTML}
       <div class="card-media">${mediaHTML}</div>
       <div class="card-body">
         <div class="card-store-row">
@@ -620,10 +704,14 @@ function renderCountriesSettings() {
 
   const s = state.db?.settings;
   if (s) {
-    document.getElementById('set-interval').value = String(s.checkIntervalMinutes || 60);
-    document.getElementById('set-notify').checked = !!s.notificationsEnabled;
+    document.getElementById('set-interval').value = String(s.checkIntervalMinutes || 360);
+    document.getElementById('set-cache-mins').value = String(s.cacheMinutes || 30);
     document.getElementById('set-serper').value = s.serperApiKey || '';
+    document.getElementById('set-tg-enabled').checked = !!s.telegramEnabled;
+    document.getElementById('set-tg-token').value = s.telegramBotToken || '';
+    document.getElementById('set-tg-chat').value = s.telegramChatId || '';
   }
+  updateUsageUI();
 }
 
 // ==================== MODALS & EVENTS ====================
@@ -677,10 +765,55 @@ function bindEvents() {
   });
 
   // Filter & Sort
-  ['sort-select', 'filter-min', 'filter-max', 'chk-hide-acc'].forEach((id) => {
+  ['sort-select', 'filter-min', 'filter-max', 'chk-hide-refurb', 'chk-hide-acc'].forEach((id) => {
     document.getElementById(id).addEventListener('input', renderFilteredCards);
     document.getElementById(id).addEventListener('change', renderFilteredCards);
   });
+
+  // Serper Pill click -> jump to Settings tab
+  const serperPill = document.getElementById('serper-pill');
+  if (serperPill) {
+    serperPill.style.cursor = 'pointer';
+    serperPill.onclick = () => {
+      const settingsTab = document.querySelector('.nav-tab[data-tab="settings"]');
+      if (settingsTab) settingsTab.click();
+    };
+  }
+
+  // Force Live Search (bypass 30-min Smart Cache)
+  document.getElementById('btn-force-live').onclick = () => {
+    if (!state.lastSearch?.query) return;
+    runSearch(state.lastSearch.query, state.lastSearch.country?.code || state.activeCountry, true);
+  };
+
+  // Clear Local Smart Cache
+  document.getElementById('btn-clear-cache').onclick = async () => {
+    await api('/api/cache/clear', { method: 'POST', body: '{}' });
+    await loadState(true);
+    showToast(t('cache_cleared_toast'));
+  };
+
+  // Test Telegram Bot Alert
+  document.getElementById('btn-tg-test').onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '⏳...';
+    try {
+      const r = await api('/api/telegram/test', {
+        method: 'POST',
+        body: JSON.stringify({
+          telegramBotToken: document.getElementById('set-tg-token').value.trim(),
+          telegramChatId: document.getElementById('set-tg-chat').value.trim(),
+        }),
+      });
+      showToast(r.message || (r.ok ? t('saved_toast') : 'Telegram Error'));
+    } catch (err) {
+      showToast(String(err));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t('btn_tg_test');
+    }
+  };
 
   // Country Select
   document.getElementById('country-select').onchange = (e) => {
@@ -813,9 +946,12 @@ function bindEvents() {
   document.getElementById('settings-form').onsubmit = async (e) => {
     e.preventDefault();
     const s = { ...state.db.settings };
-    s.checkIntervalMinutes = parseInt(document.getElementById('set-interval').value, 10) || 60;
-    s.notificationsEnabled = document.getElementById('set-notify').checked;
+    s.checkIntervalMinutes = parseInt(document.getElementById('set-interval').value, 10) || 360;
+    s.cacheMinutes = parseInt(document.getElementById('set-cache-mins').value, 10) || 30;
     s.serperApiKey = document.getElementById('set-serper').value.trim();
+    s.telegramEnabled = document.getElementById('set-tg-enabled').checked;
+    s.telegramBotToken = document.getElementById('set-tg-token').value.trim();
+    s.telegramChatId = document.getElementById('set-tg-chat').value.trim();
     await api('/api/settings', { method: 'POST', body: JSON.stringify(s) });
     await loadState(true);
     showToast(t('saved_toast'));
